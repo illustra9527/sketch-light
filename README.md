@@ -20,7 +20,8 @@ TypeScript + Vite + WebGPU，沒有使用 three.js 或其他繪圖函式庫。
 
 | 檔案 | 內容 |
 |---|---|
-| `src/shapes.wgsl` | 每種物件的形狀（距離函式）與材質 |
+| `src/shapes.wgsl` | 用公式描述的物件：形狀（距離函式）與材質 |
+| `src/scan.wgsl`、`src/scan.ts` | 真實掃描的物件：三角形與貼圖的計算、模型檔的展開 |
 | `src/scenes.ts` | 物件清單與擺放；新增物件要在這裡和 `shapes.wgsl` 各加一筆 |
 | `src/trace.wgsl` | 光影計算與顯示 |
 | `src/tracer.ts` | WebGPU 設定、決定每一格要重算什麼、依顯示卡速度調整計算量 |
@@ -34,6 +35,13 @@ TypeScript + Vite + WebGPU，沒有使用 three.js 或其他繪圖函式庫。
 2. **精確**：停手後在背後做路徑追蹤，乾淨後淡入取代，算滿 512 次就停止，不耗電。
 
 換場景時只編譯那一組物件用到的形狀。
+
+### 掃描的水果
+
+蘋果、檸檬、香蕉是真實掃描的 3D 模型，來自 [Poly Haven](https://polyhaven.com)（CC0，可自由使用）。
+`tools/scan.mjs` 會把下載的 glTF 轉成 `public/scan/` 裡的檔案，選到那個場景才下載。加新模型的步驟寫在該檔開頭。
+
+掃描表面帶有雜訊，直接用的話明暗交界會變成鋸齒邊，所以轉檔時會先整平大曲面。石膏白只看大形，細節更淡。
 
 ## 不要改掉的原則
 

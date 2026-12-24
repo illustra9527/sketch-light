@@ -1,5 +1,5 @@
 // 物件的形狀與材質。形狀用距離函式描述：回傳某一點離表面多遠（內部為負），底部放在 y = 0。
-// shape_名稱、paint_名稱 對應 scenes.ts 的 KINDS；每次只會編譯目前場景用到的那幾種。p 是位置，q 是（離中軸的距離, 高度）。
+// shape_名稱、paint_名稱 對應 scenes.ts 的 KINDS；每次只會編譯目前場景用到的那幾種。蘋果、檸檬、香蕉是掃描的模型，在 scan.wgsl。p 是位置，q 是（離中軸的距離, 高度）。
 
 const PI = 3.14159265;
 
@@ -39,34 +39,11 @@ fn shape_cylinder(p: vec3f, q: vec2f) -> f32 {
 fn shape_cone(p: vec3f, q: vec2f) -> f32 {
   return max(dot(q - vec2f(0.0, 2.2), vec2f(0.918, 0.3964)), -q.y);
 }
-// 蘋果
-fn shape_apple(p: vec3f, q: vec2f) -> f32 {
-  let y = (p.y - 0.84) / 1.4;
-  let low = smoothstep(0.1, -0.6, y);
-  let r = q.x / (1.0 + 0.2 * y) - 0.012 * low * cos(5.0 * atan2(p.z, p.x)) * smoothstep(0.0, 0.3, q.x);
-  let body = (length(vec2f(r - 0.4, y)) - 0.6) * 0.82;
-  return min(body, stick(p, vec3f(0.0, 1.4, 0.0), vec3f(0.12, 1.86, 0.03), 0.03));
-}
 // 梨子
 fn shape_pear(p: vec3f, q: vec2f) -> f32 {
   let v = vec3f(p.x - 0.05 * p.y * p.y, p.y, p.z);
   let body = smin(length(v - vec3f(0.0, 0.62, 0.0)) - 0.62, length(v - vec3f(0.0, 1.34, 0.0)) - 0.3, 0.55);
   return min(body * 0.85, stick(p, vec3f(0.14, 1.58, 0.0), vec3f(0.3, 1.98, 0.05), 0.03));
-}
-// 檸檬
-fn shape_lemon(p: vec3f, q: vec2f) -> f32 {
-  let v = p - vec3f(0.0, 0.5, 0.0);
-  let tips = length(vec3f(abs(v.x) - 0.72, v.yz)) - 0.1;
-  return (smin(ellipsoid(v, vec3f(0.72, 0.5, 0.5)), tips, 0.28) - 0.012 * (noise(p * 17.0) - 0.5)) * 0.8;
-}
-// 香蕉
-fn shape_banana(p: vec3f, q: vec2f) -> f32 {
-  let c = vec2f(p.x, p.z + 1.25);
-  let a = clamp(atan2(c.x, c.y), -0.95, 0.88);
-  let u = abs(a) / 0.9;
-  let v = vec2f(length(c - 1.45 * vec2f(sin(a), cos(a))) * sign(length(c) - 1.45), p.y - 0.235 - 0.2 * u * u * u);
-  let r = mix(0.23, 0.065, smoothstep(0.5, 0.98, u)) + 0.012 * cos(5.0 * atan2(v.y, v.x)) * (1.0 - u);
-  return (length(v) - r) * 0.7;
 }
 // 蛋
 fn shape_egg(p: vec3f, q: vec2f) -> f32 {
@@ -115,30 +92,11 @@ fn paint_ball(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cube(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cylinder(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cone(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
-fn paint_apple(p: vec3f) -> Paint {
-  let r = length(p.xz);
-  let a = atan2(p.z, p.x);
-  let around = vec3f(cos(a), 0.0, sin(a));
-  if (p.y > 1.42 && r < 0.17) { return Paint(vec3f(0.13, 0.07, 0.03), 0.0); }
-  let streak = noise(around * 14.0 + vec3f(0.0, p.y * 1.5, 0.0)) * 0.6 + noise(around * 34.0 + vec3f(0.0, p.y * 2.5, 0.0)) * 0.4;
-  let red = mix(vec3f(0.42, 0.015, 0.015), vec3f(0.62, 0.1, 0.03), streak * streak);
-  let pale = smoothstep(0.42, 0.08, r) * step(0.8, p.y) + 0.3 * smoothstep(0.45, 0.95, noise(p * 1.3 + 3.0)) * streak;
-  return Paint(mix(red, vec3f(0.62, 0.42, 0.1), clamp(pale, 0.0, 1.0)), 0.3);
-}
 fn paint_pear(p: vec3f) -> Paint {
   if (p.y > 1.66) { return Paint(vec3f(0.13, 0.08, 0.04), 0.0); }
   let blush = smoothstep(0.35, 0.8, noise(p * 1.1 + 7.0));
   let dots = smoothstep(0.8, 0.95, noise(p * 38.0));
   return Paint(mix(mix(vec3f(0.48, 0.46, 0.08), vec3f(0.6, 0.3, 0.07), blush), vec3f(0.25, 0.16, 0.05), dots * 0.6), 0.42);
-}
-fn paint_lemon(p: vec3f) -> Paint {
-  return Paint(mix(vec3f(0.8, 0.55, 0.03), vec3f(0.62, 0.52, 0.06), smoothstep(0.55, 0.82, abs(p.x))), 0.38);
-}
-fn paint_banana(p: vec3f) -> Paint {
-  let u = atan2(p.x, p.z + 1.25);
-  let tip = smoothstep(0.74, 0.86, abs(u + 0.02));
-  let spots = smoothstep(0.72, 0.86, noise(p * 15.0)) * 0.45;
-  return Paint(mix(mix(vec3f(0.78, 0.52, 0.05), vec3f(0.5, 0.47, 0.08), smoothstep(0.55, 0.8, abs(u))), vec3f(0.12, 0.06, 0.025), max(tip, spots)), 0.48);
 }
 fn paint_egg(p: vec3f) -> Paint {
   return Paint(vec3f(0.68, 0.45, 0.32) * (0.94 + 0.12 * noise(p * 22.0)), 0.6);

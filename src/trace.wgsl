@@ -72,7 +72,7 @@ fn march(i: u32, o: vec3f, d: vec3f, far: f32, any: bool) -> f32 {
   if (k < 0.0) { return -1.0; }
   let end = min(sqrt(k) - b, far);
   if (end <= 0.0) { return -1.0; }
-  if (scanned(s.thing[i].kind)) { return scanHit(toLocal(i, o), toLocal(i, s.thing[i].at + d), end, any); }
+  if (scanned(s.thing[i].kind) >= 0) { return scanHit(scanned(s.thing[i].kind), toLocal(i, o), toLocal(i, s.thing[i].at + d), end, any); }
   var t = max(-b - sqrt(k), 0.0);
   for (var n = 0; n < 80 && t < end; n++) {
     let h = gap(i, o + d * t);
@@ -152,13 +152,12 @@ fn surface(id: i32, p: vec3f) -> Paint {
 /** 視線直接打到的那一點，要緊接在 hit() 之後呼叫。g 是不含細微凹凸的法線 */
 struct Front { n: vec3f, g: vec3f, m: Paint, scan: bool }
 fn front(h: Hit, p: vec3f) -> Front {
-  if (h.id >= TABLE || !scanned(s.thing[h.id].kind)) { let n = normalAt(h.id, p); return Front(n, n, surface(h.id, p), false); }
+  if (h.id >= TABLE || scanned(s.thing[h.id].kind) < 0) { let n = normalAt(h.id, p); return Front(n, n, surface(h.id, p), false); }
   let it = s.thing[h.id];
   let k = scanSkin(h.t * zoom() / f32(s.size.y) / it.scale);
   var m = k.m;
-  var n = k.n;
-  if (s.plaster == 1u) { m = Paint(vec3f(0.8), 0.0); n = k.g; }      // 石膏白只看大形
-  return Front(fromLocal(it.turn, n), fromLocal(it.turn, k.g), m, true);
+  if (s.plaster == 1u) { m = Paint(vec3f(0.8), 0.0); }
+  return Front(fromLocal(it.turn, k.n), fromLocal(it.turn, k.g), m, true);
 }
 
 fn look(p: vec3f) -> vec4f { return textureSampleLevel(grid, smoothly, (p - LOW) / (HIGH - LOW), 0.0); }

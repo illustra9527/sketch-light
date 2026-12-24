@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 
 const FF = process.env.FFMPEG ?? '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', OUT = 'public/guide', TMP = 'node_modules/.guide'
 mkdirSync(OUT, { recursive: true }); mkdirSync(TMP, { recursive: true })
-const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css' }
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp' }
 const server = createServer((q, a) => { const f = q.url === '/' ? '/index.html' : q.url; a.setHeader('content-type', TYPES[f.split('.').pop()] ?? 'application/octet-stream'); a.end(readFileSync('dist' + f)) })
 await new Promise((done) => server.listen(0, done))
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })

@@ -6,42 +6,41 @@ const KINDS = {
   cube: { scale: 1, bound: 1.49, lift: 0.85 },
   cylinder: { scale: 1, bound: 1.27, lift: 1 },
   cone: { scale: 1.1, bound: 1.34, lift: 0.9 },
-  apple: { scale: 1.1, bound: 1.2, lift: 0.86 },
+  apple: { scale: 1.1, bound: 1.05, lift: 0.874 },
   pear: { scale: 1.3, bound: 1.1, lift: 1 },
-  lemon: { scale: 1.45, bound: 0.9, lift: 0.5 },
-  banana: { scale: 1.45, bound: 1.3, lift: 0.35 },
+  lemon: { scale: 1.2, bound: 1.05, lift: 0.72 },
+  banana: { scale: 1.75, bound: 1.15, lift: 0.204 },
   egg: { scale: 1.55, bound: 0.75, lift: 0.5 },
   jar: { scale: 1.3, bound: 1.2, lift: 0.95 },
   bottle: { scale: 1, bound: 1.56, lift: 1.48 },
   mug: { scale: 1.5, bound: 1.12, lift: 0.65 },
-  appleScan: { scale: 1.1, bound: 1.05, lift: 0.874 },
 }
 export type Kind = keyof typeof KINDS
-/** 真實掃描的模型，值是 public/scan/ 裡的檔名 */
-const SCANS: Partial<Record<Kind, string>> = { appleScan: 'apple' }
+/** 這幾種是真實掃描的模型，資料在 public/scan/，由 tools/scan.mjs 產生 */
+const SCANS: Kind[] = ['apple', 'lemon', 'banana']
 /** 擺放：形狀、左右、前後、轉角（度）、大小 */
 export type Put = [kind: Kind, x: number, z: number, turn: number, scale: number]
 
 const one = (kind: Kind, turn = 0): Put[] => [[kind, 0, 0, turn, KINDS[kind].scale]]
 export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
   { title: '組合', items: {
-    靜物組: [['bottle', -1.05, -0.9, 20, 1.02], ['jar', 0.75, -0.75, -35, 0.98], ['apple', -0.35, 0.75, 40, 0.6], ['lemon', 1.55, 0.75, 35, 0.62], ['pear', -1.75, 0.45, 160, 0.72]],
-    水果組: [['banana', 0.15, -0.75, 8, 1.3], ['apple', -1.05, 0.15, 0, 0.72], ['pear', 0.35, 0.3, 30, 0.88], ['lemon', 1.55, 0.6, -25, 0.72], ['apple', -0.25, 1.35, 120, 0.62]],
+    靜物組: [['bottle', -1.05, -0.9, 20, 1.02], ['jar', 0.75, -0.75, -35, 0.98], ['apple', -0.35, 0.75, 40, 0.6], ['lemon', 1.55, 0.75, 35, 0.51], ['pear', -1.75, 0.45, 160, 0.72]],
+    水果組: [['apple', -1.35, -0.1, 0, 0.72], ['pear', 0.05, -0.55, 30, 0.88], ['lemon', 1.45, -0.6, -25, 0.59], ['banana', 0.85, 0.7, 285, 1.2], ['apple', -0.85, 1.25, 120, 0.62]],
     石膏組: [['cylinder', -0.75, -0.9, 0, 1], ['cube', 0.95, -0.35, 32, 0.78], ['cone', -1.5, 0.75, 0, 0.62], ['ball', 0.05, 1.05, 0, 0.55]],
   } },
   { title: '石膏幾何', items: { 球: one('ball'), 立方體: one('cube', 32), 圓柱: one('cylinder'), 圓錐: one('cone') } },
-  { title: '水果', items: { 蘋果: one('apple'), '蘋果（掃描）': one('appleScan'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 15) } },
+  { title: '水果', items: { 蘋果: one('apple'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 285) } },
   { title: '器物', items: { 蛋: one('egg', 25), 陶罐: one('jar', -30), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35) } },
 ]
 
 const kindsIn = (puts: Put[]) => [...new Set(puts.map(([kind]) => kind))]
 
-/** 這組物件用到的掃描模型 */
-export const scanIn = (puts: Put[]) => kindsIn(puts).map((k) => SCANS[k]).find(Boolean)
+/** 這組物件用到的掃描模型，順序就是 scan.wgsl 的 slot */
+export const scansIn = (puts: Put[]) => kindsIn(puts).filter((k) => SCANS.includes(k))
 
 /** 沒用到掃描模型的場景用空殼代替，不必編譯和綁定那些資料 */
 const NO_SCAN = `struct Skin { n: vec3f, g: vec3f, m: Paint }
-fn scanHit(o: vec3f, d: vec3f, far: f32, any: bool) -> f32 { return -1.0; }
+fn scanHit(slot: i32, o: vec3f, d: vec3f, far: f32, any: bool) -> f32 { return -1.0; }
 fn scanSkin(pixel: f32) -> Skin { return Skin(vec3f(0.0), vec3f(0.0), Paint(vec3f(0.0), 0.0)); }
 `
 
@@ -51,10 +50,12 @@ export function shader(puts: Put[]) {
     const kinds = kindsIn(puts), rest = kinds.pop()!
     return kinds.map((k, i) => `if (kind == ${i}u) { return ${call(k)}; }`).concat(`return ${call(rest)};`).join('\n  ')
   }
-  return `${scanIn(puts) ? scanCode : NO_SCAN}
-fn scanned(kind: u32) -> bool { ${pick((k) => String(!!SCANS[k]))} }
-fn shape(kind: u32, p: vec3f, q: vec2f) -> f32 {\n  ${pick((k) => SCANS[k] ? 'coreLook(p).a' : `shape_${k}(p, q)`)}\n}
-fn paint(kind: u32, p: vec3f) -> Paint {\n  ${pick((k) => SCANS[k] ? 'Paint(coreLook(p).rgb, 0.0)' : `paint_${k}(p)`)}\n}\n`
+  const scans = scansIn(puts), slot = (k: Kind) => scans.indexOf(k)
+  return `${scans.length ? scanCode : NO_SCAN}
+/** 掃描模型的 slot，不是掃描的回傳 -1 */
+fn scanned(kind: u32) -> i32 { ${pick((k) => String(slot(k)))} }
+fn shape(kind: u32, p: vec3f, q: vec2f) -> f32 {\n  ${pick((k) => slot(k) >= 0 ? `coreLook(${slot(k)}, p).a` : `shape_${k}(p, q)`)}\n}
+fn paint(kind: u32, p: vec3f) -> Paint {\n  ${pick((k) => slot(k) >= 0 ? `Paint(coreLook(${slot(k)}, p).rgb, 0.0)` : `paint_${k}(p)`)}\n}\n`
 }
 
 /** 把整組物件繞中心轉 spin 度，寫成 trace.wgsl 的 Thing 陣列（每個 48 位元組） */
