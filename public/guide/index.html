@@ -66,10 +66,10 @@
     .planes img { aspect-ratio: 1; max-height: 84svh }
 
     /* 反光：拉動中間的線 */
-    .compare { --p: 52%; position: relative; height: min(46.9vw, 80svh); margin: 36px 0 12px; background: #111 }
-    .compare img { position: absolute; inset: 0 }
+    .compare { --p: 52%; position: relative; cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; height: min(46.9vw, 80svh); margin: 36px 0 12px; background: #111 }
+    .compare img { position: absolute; inset: 0; pointer-events: none }
     .compare img + img { clip-path: inset(0 calc(100% - var(--p)) 0 0) }
-    .compare input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y }
+    .compare input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none }
     .compare i { position: absolute; inset: 0 auto 0 var(--p); width: 3px; margin-left: -1.5px; background: var(--lamp); pointer-events: none }
     .compare i::after { content: '‹ ›'; position: absolute; left: 50%; top: 78%; width: 48px; height: 48px; translate: -50% -50%; border-radius: 50%; background: var(--lamp); color: var(--ink); font: 700 22px/43px system-ui; text-align: center }
     .compare :focus-visible + i::after { outline: 3px solid #f7f7f7; outline-offset: 3px }
@@ -255,6 +255,13 @@
     const line = document.querySelector('.compare input'), size = document.querySelector('#size'), frames = [...document.querySelectorAll('#frames img')]
     const move = () => line.parentElement.style.setProperty('--p', line.value + '%')
     const grow = () => frames.forEach((f, i) => f.classList.toggle('on', i === size.valueAsNumber))
+    // 整張圖都能拖。不能靠滑桿本身：iPhone 要按到滑桿的圓鈕才拖得動，而它是隱形的，只留給鍵盤用
+    const box = line.parentElement
+    const drag = (e) => { const b = box.getBoundingClientRect(); line.value = (e.clientX - b.left) / b.width * 100; move() }
+    let from = 0, dragging = false      // 橫向移動一小段才算拖動，上下捲動頁面時線才不會跳
+    box.addEventListener('pointerdown', (e) => { if (e.isPrimary) { box.setPointerCapture(e.pointerId); from = e.clientX; dragging = false } })
+    box.addEventListener('pointermove', (e) => { if (box.hasPointerCapture(e.pointerId) && (dragging ||= Math.abs(e.clientX - from) > 5)) drag(e) })
+    box.addEventListener('click', drag)
     line.addEventListener('input', move); size.addEventListener('input', grow)
     move(); grow()
   </script>
