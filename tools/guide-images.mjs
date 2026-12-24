@@ -31,14 +31,18 @@ async function shot(file, { object, color = 'plaster', table = '2', at = [-0.42,
   execFileSync(FF, ['-v', 'error', '-y', '-i', `${TMP}/raw.png`, ...encode, file])
   console.log(file)
 }
-const g = (name, o) => shot(`${OUT}/${name}.webp`, o)
+const webp = (filter, quality = 84) => ['-c:v', 'libwebp', '-quality', String(quality), '-vf', filter]
+const g = (name, o, filter = 'scale=1200:-2') => shot(`${OUT}/${name}.webp`, o, webp(filter))
+const WIDE = [1280, 600]
 
-await g('five-tones', { object: '球', table: '1', at: [-0.5, 0.18] })
-await g('table-black', { object: '球', table: '3', at: [-0.8, 0] })
-await g('table-white', { object: '球', table: '1', at: [-0.8, 0] })
+// 開頭：裁掉右邊，讓球偏右，左邊留給標題
+await g('hero', { object: '球', table: '1', at: [-0.5, 0.18], view: WIDE }, 'crop=iw*0.8:ih:0:0,scale=1800:-2')
+await g('cube', { object: '立方體', table: '1', at: [-0.66, 0.24], view: [700, 700] }, 'crop=iw*0.8:ih*0.8:iw*0.1:ih*0.14,scale=1000:-2')
+await g('table-black', { object: '球', table: '3', at: [-0.8, 0], view: WIDE }, 'scale=1800:-2')
+await g('table-white', { object: '球', table: '1', at: [-0.8, 0], view: WIDE }, 'scale=1800:-2')
+for (let i = 0; i <= 6; i++) await g('lamp-' + i, { object: '蛋', table: '1', size: i / 6 })
 for (const [name, at] of [['45', [-0.38, 0.32]], ['side', [-0.8, 0]], ['top', [0, 0]], ['back', [0.3, -0.62]], ['front', [0, 0.62]]]) await g('light-' + name, { object: '石膏組', at })
-await g('lamp-small', { object: '蛋', size: 0 })
-await g('lamp-large', { object: '蛋', size: 1 })
+await g('still-life', { object: '靜物組', color: 'real', table: '0', view: WIDE }, 'scale=1800:-2')
 await shot('public/og.jpg', { object: '靜物組', color: 'real', table: '0', view: [1200, 630] }, ['-vf', 'scale=1200:630', '-q:v', '3'])
 rmSync(TMP, { recursive: true })
 await browser.close(); server.close()
