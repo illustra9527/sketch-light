@@ -85,7 +85,7 @@ function loading(yes: boolean) {
     curtain.classList.add('on')
   } else lifting = window.setTimeout(() => curtain.classList.remove('on'), Math.max(0, (curtain.classList.contains('ya') ? 2200 : 900) - (performance.now() - since)))
 }
-const say = (text: string) => { $('message').textContent = text; $('message').hidden = false; loading(false) }
+const say = (text: string) => { $('message').firstElementChild!.textContent = text; $('message').hidden = false; loading(false) }
 const fail = (e: unknown) => { console.error(e); say('畫面計算中斷了，請重新整理頁面。') }
 
 update()

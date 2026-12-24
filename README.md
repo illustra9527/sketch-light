@@ -2,7 +2,8 @@
 
 給畫素描的人觀察光影用的網頁：拖動光源，看石膏、水果和靜物的明暗、反光與影子怎麼變。
 
-**線上版：https://illustra9527.github.io/sketch-light/** （推到 `main` 會自動更新）
+- 線上使用：https://illustra9527.github.io/sketch-light/
+- 光影教學：https://illustra9527.github.io/sketch-light/guide/
 
 ## 指令
 
