@@ -172,6 +172,25 @@ for (const [name, x, y, set] of [['小燈窄光', -0.42, 0.26, { size: 0, beam: 
 let from
 await pick(pc, '靜物組')
 
+// 分享打光：用網址打開的畫面，設定要一模一樣
+{
+  const state = (page) => page.evaluate(() => [...document.querySelectorAll('#panel input')].filter((i) => i.type === 'range' || i.checked).map((i) => i.value).join() + document.querySelector('#lamp').style.cssText)
+  await pc.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await pick(pc, '灰')
+  await slide(pc, 'spin', 30)
+  await light(pc, 0.5, -0.1)
+  await pc.locator('#share').click()
+  await pc.waitForTimeout(200)
+  const other = await pc.context().newPage()
+  await other.goto(await pc.evaluate(() => navigator.clipboard.readText()))
+  const [a, b] = [await state(pc), await state(other)]
+  console.log('分享打光', a, a === b ? '通過' : '不通過 ' + b)
+  await other.close()
+  await pick(pc, '木')
+  await slide(pc, 'spin', 0)
+  await light(pc, -0.42, 0.26)
+}
+
 // 計時作畫：碰到畫面不會動到燈，倒數照時鐘走，結束後面板回來
 {
   const lamp = () => pc.evaluate(() => document.querySelector('#lamp').style.left), text = () => pc.locator('#clock b').textContent()

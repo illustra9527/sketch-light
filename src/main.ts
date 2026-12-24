@@ -31,8 +31,8 @@ function update() {
   scene.table = Number(picked('table'))
   scene.levels = Number(picked('levels'))
   scene.plaster = picked('color') === 'plaster'
-  const [group, name] = picked('object').split('/')
-  scene.puts = GROUPS[Number(group)].items[name]
+  const [group, item] = picked('object').split('-').map(Number)
+  scene.puts = Object.values(GROUPS[group].items)[item]
   lamp.style.left = `${50 + at.x * 50}%`
   lamp.style.top = `${50 + at.y * 50}%`
   setTones()
@@ -146,7 +146,7 @@ function label(t: Tones) {
 }
 
 $('objects').innerHTML = GROUPS.map(({ title, items }, g) => `<fieldset><legend>${title}</legend>${Object.keys(items).map((name, i) =>
-  `<label><input type="radio" name="object" value="${g}/${name}" ${g + i ? '' : 'checked'}>${name}</label>`).join('')}</fieldset>`).join('')
+  `<label><input type="radio" name="object" value="${g}-${i}" ${g + i ? '' : 'checked'}>${name}</label>`).join('')}</fieldset>`).join('')
 $('panel').addEventListener('input', (e) => {
   // 剪影沒有明暗，不能同時標五大調；以剛選的為準
   if (picked('levels') === '1' && picked('tones') !== 'off')
@@ -205,7 +205,36 @@ function loading(yes: boolean) {
 const say = (text: string) => { $('message').firstElementChild!.textContent = text; $('message').hidden = false; loading(false) }
 const fail = (e: unknown) => { console.error(e); say('畫面計算中斷了，請重新整理頁面。') }
 
-update()
+// 用網址分享打光：燈的位置加上面板每一項的設定，都寫在 # 後面
+const inputs = () => [...$('panel').querySelectorAll('input')]
+function link() {
+  const all = new URLSearchParams({ x: at.x.toFixed(3), y: at.y.toFixed(3) })
+  for (const i of inputs()) if (i.type === 'range' || i.checked) all.set(i.name || i.id, i.value)
+  return `${location.origin}${location.pathname}#${all}`
+}
+/** 網址可能被改過或是舊版的，看不懂的項目就維持原樣 */
+function restore() {
+  const all = new URLSearchParams(location.hash.slice(1))
+  for (const k of ['x', 'y'] as const) if (all.get(k) && Number.isFinite(Number(all.get(k)))) at[k] = Number(all.get(k))
+  for (const i of inputs()) {
+    const v = all.get(i.name || i.id)
+    if (i.type === 'range') { if (v) i.value = v } else if (v === i.value) i.checked = true
+  }
+  update()
+}
+addEventListener('hashchange', restore)
+
+const share = $('share')
+share.addEventListener('click', async () => {
+  const url = link()
+  // 手機開系統的分享選單，可以直接傳到 LINE；電腦複製網址
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ title: document.title, url }).catch(() => {})
+  try { await navigator.clipboard.writeText(url) } catch { prompt('複製這個網址', url); return }
+  share.textContent = '已複製網址'
+  setTimeout(() => { share.textContent = '分享打光' }, 2000)
+})
+
+restore()
 const tracer = await createTracer(canvas, scene, { loading, tones: sorted, fail }).catch((e) => { console.error(e); return null })
 if (tracer) wake = tracer.wake
 else say('這個瀏覽器無法顯示。請改用新版 Chrome、Edge 或 Safari；iPhone、iPad 需要 iOS 26 以上，Android 需要 Android 12 以上並使用 Chrome。')

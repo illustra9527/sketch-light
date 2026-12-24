@@ -21,6 +21,7 @@ const SCANS: Kind[] = ['apple', 'lemon', 'banana', 'pear', 'jug', 'bottle']
 /** 擺放：形狀、左右、前後、轉角（度）、大小 */
 export type Put = [kind: Kind, x: number, z: number, turn: number, scale: number]
 
+// 分享的網址記的是第幾組第幾個，新的要加在每組的最後面，順序也不能換，舊網址才打得開
 const one = (kind: Kind, turn = 0): Put[] => [[kind, 0, 0, turn, KINDS[kind].scale]]
 export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
   { title: '組合', items: {
@@ -28,7 +29,7 @@ export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
     水果組: [['apple', -1.35, -0.1, 0, 0.72], ['pear', 0.0, -0.5, 30, 0.62], ['pear', 0.95, -1.35, 200, 0.56], ['lemon', 1.45, -0.6, -25, 0.59], ['banana', 0.85, 0.7, 285, 1.2], ['apple', -0.85, 1.25, 120, 0.62]],
     石膏組: [['cylinder', -0.75, -0.9, 0, 1], ['cube', 0.95, -0.35, 32, 0.78], ['cone', -1.5, 0.75, 0, 0.62], ['ball', 0.05, 1.05, 0, 0.55]],
   } },
-  { title: '石膏幾何', items: { 球: one('ball'), 立方體: one('cube', 32), 圓柱: one('cylinder'), 圓錐: one('cone') } },
+  { title: '石膏', items: { 球: one('ball'), 立方體: one('cube', 32), 圓柱: one('cylinder'), 圓錐: one('cone') } },
   { title: '水果', items: { 蘋果: one('apple'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 285) } },
   { title: '器物', items: { 蛋: one('egg', 25), 水壺: one('jug', 20), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35) } },
 ]
