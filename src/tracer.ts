@@ -1,6 +1,6 @@
 import traceCode from './trace.wgsl?raw'
 import shapesCode from './shapes.wgsl?raw'
-import { pack, shader, type Put } from './scenes'
+import { pack, scanIn, shader, type Put } from './scenes'
 
 export interface Scene {
   light: [number, number, number]
@@ -20,6 +20,7 @@ const BUDGET = 12          // 每一輪精確計算希望 GPU 花的毫秒數
 const MAX_PIXELS = 2e6
 const UNIFORM = 64 + 6 * 48
 const GRID = [128, 84, 128]
+const CORE = 64            // 掃描模型的 3D 格子每邊幾格
 
 type Pass = 'bake' | 'prime' | 'quick' | 'bounce' | 'refine'
 const PASSES: Pass[] = ['bake', 'prime', 'quick', 'bounce', 'refine']
@@ -36,7 +37,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
 
   const uniform = device.createBuffer({ size: UNIFORM, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const grid = device.createTexture({ size: GRID, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView()
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' })
   const storage = (size: number) => device.createBuffer({ size, usage: GPUBufferUsage.STORAGE })
 
   let loaded: Put[] | undefined, loading: Put[] | undefined
@@ -47,18 +48,62 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
   let shown = 0                               // 畫面上目前是分幾階
   let done = 0, perRound = 1, shrink = 1, slow = 0, busy = false, raf = 0
 
+  /** 一張貼圖，連同逐級縮小的版本，遠看才不會閃爍 */
+  async function picture(url: string, format: GPUTextureFormat) {
+    const full = await createImageBitmap(await get(url).then((r) => r.blob()), { colorSpaceConversion: 'none' })
+    const levels = Math.log2(full.width) + 1
+    const texture = device.createTexture({ size: [full.width, full.height], format, mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT })
+    let source = full
+    for (let mipLevel = 0; mipLevel < levels; mipLevel++) {
+      const size = full.width >> mipLevel
+      if (mipLevel) source = await createImageBitmap(source, { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium', colorSpaceConversion: 'none' })
+      device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [size, size])
+    }
+    return texture.createView()
+  }
+  async function get(url: string) {
+    const r = await fetch(url)
+    if (!r.ok) throw new Error(`${url} 下載失敗（${r.status}）`)
+    return r
+  }
+  async function fetchScan(name: string) {
+    const [bin, skin, bump, matte] = await Promise.all([
+      get(`scan/${name}.bin`).then((r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()),
+      picture(`scan/${name}-color.webp`, 'rgba8unorm-srgb'), picture(`scan/${name}-normal.webp`, 'rgba8unorm'), picture(`scan/${name}-rough.webp`, 'r8unorm'),
+    ])
+    const mesh = device.createBuffer({ size: bin.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+    device.queue.writeBuffer(mesh, 0, bin)
+    const core = device.createTexture({ size: [CORE, CORE, CORE], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView()
+    return { mesh: { buffer: mesh }, skin, bump, matte, core, ready: false }
+  }
+  const scans: Record<string, ReturnType<typeof fetchScan>> = {}
+  let scan: Awaited<ReturnType<typeof fetchScan>> | undefined
+
   /** 只編譯這組物件用到的形狀 */
   async function load(puts: Put[]) {
     loading = puts
     on.loading(true)
     const module = device.createShaderModule({ code: shapesCode + shader(puts) + traceCode })
-    const [show, ...rest] = await Promise.all([
+    const name = scanIn(puts)
+    const [model, voxels, show, ...rest] = await Promise.all([
+      name ? scans[name] ??= fetchScan(name) : undefined,
+      name ? device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'voxels' } }) : undefined,
       device.createRenderPipelineAsync({ layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'show', targets: [{ format }] } }),
       ...PASSES.map((entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } })),
     ])
     if (loading !== puts) return          // 編譯期間又換了別的場景
     pipes = { show, ...Object.fromEntries(PASSES.map((p, i) => [p, rest[i]])) } as typeof pipes
     loaded = puts
+    scan = model
+    if (scan && !scan.ready) {
+      const { mesh, skin, core } = scan, encoder = device.createCommandEncoder(), pass = encoder.beginComputePass()
+      pass.setPipeline(voxels!)
+      pass.setBindGroup(0, device.createBindGroup({ layout: voxels!.getBindGroupLayout(0), entries: [{ binding: 3, resource: sampler }, { binding: 7, resource: mesh }, { binding: 8, resource: skin }, { binding: 12, resource: core }] }))
+      pass.dispatchWorkgroups(CORE / 4, CORE / 4, CORE / 4)
+      pass.end()
+      device.queue.submit([encoder.finish()])
+      scan.ready = true
+    }
     groups = undefined
     baked = primed = lit = ''
     shrink = 1
@@ -79,14 +124,15 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
       primed = lit = ''
     }
     if (!groups) {
-      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft } }
-      const names = Object.keys(all) as (keyof typeof all)[]      // 順序就是 trace.wgsl 的 binding 編號
-      const group = (pass: Pass | 'show', ...use: (keyof typeof all)[]) => device.createBindGroup({
-        layout: pipes[pass].getBindGroupLayout(0), entries: use.map((n) => ({ binding: names.indexOf(n), resource: all[n] })),
+      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft }, ...scan && { mesh: scan.mesh, skin: scan.skin, bump: scan.bump, matte: scan.matte, core: scan.core } }
+      const names = Object.keys(all)      // 順序就是 trace.wgsl 和 scan.wgsl 的 binding 編號
+      const group = (pass: Pass | 'show', ...use: string[]) => device.createBindGroup({
+        layout: pipes[pass].getBindGroupLayout(0), entries: use.map((n) => ({ binding: names.indexOf(n), resource: all[n as keyof typeof all]! })),
       })
+      const far = scan ? ['mesh', 'core'] : [], face = scan ? [...far, 'skin', 'bump', 'matte'] : [], smooth = scan ? ['sampler'] : []
       groups = {
-        bake: group('bake', 's', 'bakeTo'), prime: group('prime', 's', 'seen'), quick: group('quick', 's', 'seen'),
-        bounce: group('bounce', 's', 'grid', 'sampler', 'seen', 'soft'), refine: group('refine', 's', 'sum', 'grid', 'sampler'),
+        bake: group('bake', 's', 'bakeTo', ...smooth, ...far), prime: group('prime', 's', 'seen', ...smooth, ...face), quick: group('quick', 's', 'seen', ...smooth, ...far),
+        bounce: group('bounce', 's', 'grid', 'sampler', 'seen', 'soft', ...far), refine: group('refine', 's', 'sum', 'grid', 'sampler', ...face),
         show: group('show', 's', 'sum', 'seen', 'soft'),
       }
     }

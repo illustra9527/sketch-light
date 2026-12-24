@@ -34,7 +34,7 @@ struct Scene {
 @group(0) @binding(2) var grid: texture_3d<f32>;
 @group(0) @binding(3) var smoothly: sampler;
 @group(0) @binding(4) var bakeTo: texture_storage_3d<rgba16float, write>;
-@group(0) @binding(5) var<storage, read_write> seen: array<vec4u>;   // 每個像素看到的：距離、法線、顏色與粗糙度、影子
+@group(0) @binding(5) var<storage, read_write> seen: array<vec4u>;   // 每個像素看到的：距離、法線、顏色與粗糙度、影子與不含細微凹凸的法線
 @group(0) @binding(6) var<storage, read_write> soft: array<vec4f>;   // 低解析度的反光
 
 const TARGET = vec3f(0.0, 1.0, 0.0);  // 燈對準的位置
@@ -59,17 +59,20 @@ fn toLocal(i: u32, p: vec3f) -> vec3f {
   let r = s.thing[i].turn;
   return vec3f(r.x * q.x - r.y * q.z, q.y, r.y * q.x + r.x * q.z);
 }
+fn fromLocal(r: vec2f, v: vec3f) -> vec3f { return vec3f(r.x * v.x + r.y * v.z, v.y, r.x * v.z - r.y * v.x); }
 fn gap(i: u32, p: vec3f) -> f32 {
   let v = toLocal(i, p);
   return shape(s.thing[i].kind, v, vec2f(length(v.xz), v.y)) * s.thing[i].scale;
 }
 
-fn march(i: u32, o: vec3f, d: vec3f, far: f32) -> f32 {
+fn march(i: u32, o: vec3f, d: vec3f, far: f32, any: bool) -> f32 {
   let c = o - s.thing[i].at - vec3f(0.0, s.thing[i].lift, 0.0);
   let b = dot(c, d);
   let k = b * b - dot(c, c) + s.thing[i].bound * s.thing[i].bound;
   if (k < 0.0) { return -1.0; }
   let end = min(sqrt(k) - b, far);
+  if (end <= 0.0) { return -1.0; }
+  if (scanned(s.thing[i].kind)) { return scanHit(toLocal(i, o), toLocal(i, s.thing[i].at + d), end, any); }
   var t = max(-b - sqrt(k), 0.0);
   for (var n = 0; n < 80 && t < end; n++) {
     let h = gap(i, o + d * t);
@@ -104,7 +107,7 @@ fn hit(o: vec3f, d: vec3f) -> Hit {
   let floorT = -o.y / d.y;
   if (floorT > 0.0 && o.z + d.z * floorT > WALL_Z) { h = Hit(floorT, TABLE); }
   for (var i = 0u; i < s.things; i++) {
-    let t = march(i, o, d, h.t);
+    let t = march(i, o, d, h.t, false);
     if (t >= 0.0) { h = Hit(t, i32(i)); }
   }
   if (h.id < 0 || h.id == TABLE) {
@@ -114,7 +117,7 @@ fn hit(o: vec3f, d: vec3f) -> Hit {
   return h;
 }
 fn blocked(o: vec3f, d: vec3f, far: f32) -> bool {
-  for (var i = 0u; i < s.things; i++) { if (march(i, o, d, far) >= 0.0) { return true; } }
+  for (var i = 0u; i < s.things; i++) { if (march(i, o, d, far, true) >= 0.0) { return true; } }
   return o.z < WALL_Z + FOLD && cloth(o, d) >= 0.0;
 }
 
@@ -144,6 +147,18 @@ fn surface(id: i32, p: vec3f) -> Paint {
   }
   if (s.plaster == 1u) { m.color = vec3f(dot(m.color, vec3f(0.2126, 0.7152, 0.0722))); }
   return m;
+}
+
+/** 視線直接打到的那一點，要緊接在 hit() 之後呼叫。g 是不含細微凹凸的法線 */
+struct Front { n: vec3f, g: vec3f, m: Paint, scan: bool }
+fn front(h: Hit, p: vec3f) -> Front {
+  if (h.id >= TABLE || !scanned(s.thing[h.id].kind)) { let n = normalAt(h.id, p); return Front(n, n, surface(h.id, p), false); }
+  let it = s.thing[h.id];
+  let k = scanSkin(h.t * zoom() / f32(s.size.y) / it.scale);
+  var m = k.m;
+  var n = k.n;
+  if (s.plaster == 1u) { m = Paint(vec3f(0.8), 0.0); n = k.g; }      // 石膏白只看大形
+  return Front(fromLocal(it.turn, n), fromLocal(it.turn, k.g), m, true);
 }
 
 fn look(p: vec3f) -> vec4f { return textureSampleLevel(grid, smoothly, (p - LOW) / (HIGH - LOW), 0.0); }
@@ -216,14 +231,14 @@ fn chance() -> f32 { return f32(random() >> 8u) / 16777216.0; }
 // 前三組亂數改用分布平均的數列（6 維 R 數列，乘上 2^32），雜點消失得比純亂數快
 const STEP = array(vec2u(3859688306u, 3468523226u), vec2u(3117001274u, 2801104767u), vec2u(2517223199u, 2262111973u));
 
+// 直式畫面以寬度為準，物件才不會超出手機螢幕
+fn zoom() -> f32 { return 0.4 * max(1.0, 1.05 * f32(s.size.y) / f32(s.size.x)); }
 /** 像素對應的視線方向 */
 fn sight(pixel: vec2f) -> vec3f {
   let p = (pixel - 0.5 * vec2f(s.size)) / f32(s.size.y);
-  // 直式畫面以寬度為準，物件才不會超出手機螢幕
-  let zoom = 0.4 * max(1.0, 1.05 * f32(s.size.y) / f32(s.size.x));
   let f = normalize(LOOK - EYE);
   let right = normalize(cross(f, vec3f(0.0, 1.0, 0.0)));
-  return normalize(f + zoom * (p.x * right - p.y * cross(right, f)));
+  return normalize(f + zoom() * (p.x * right - p.y * cross(right, f)));
 }
 
 // 原色模式用偏暖的燈、偏冷的環境；石膏模式一律中性，只看明暗
@@ -242,6 +257,13 @@ fn shed(p: vec3f, n: vec3f, bulb: vec3f) -> f32 {
   let out = -dot(normalize(TARGET - s.light), l);
   return max(dot(n, l), 0.0) * max(out, 0.0) * smoothstep(s.beam.x, s.beam.y, out) * s.near * s.near / dot(to, to);
 }
+/** 細微凹凸只是改變法線，不是真的有起伏：在明暗交界處要跟著大的曲面一起變暗，否則會切出一條硬邊（Chiang 等人 2019） */
+fn calm(n: vec3f, g: vec3f, l: vec3f) -> f32 {
+  let k = clamp(dot(g, l) / max(dot(n, l) * dot(n, g), 1e-4), 0.0, 1.0);
+  return k * (1.0 + k - k * k);
+}
+/** 查影子時離開表面多遠。掃描的表面有細小起伏，光擦過去會互相擋住，把明暗交界切成硬邊；越斜就離得越遠，越過這些起伏 */
+fn rise(scan: bool, g: vec3f, l: vec3f) -> f32 { return 2e-3 + select(0.0, 0.035 * (1.0 - max(dot(g, l), 0.0)), scan); }
 fn fresnel(m: Paint, nv: f32) -> f32 { return select(0.0, 0.04 + 0.96 * pow(1.0 - nv, 5.0) * (1.0 - m.rough), m.rough > 0.0); }
 /** 光澤的亮點 */
 fn gloss(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
@@ -304,6 +326,15 @@ fn unpackNormal(v: u32) -> vec3f {
   return normalize(n);
 }
 
+const RIM = 4u;
+const SCAN = 8u;
+// 影子那一格的低 4 位元放影子、是不是邊緣（RIM）、是不是掃描模型（SCAN），其餘 28 位元放不含細微凹凸的法線
+fn packBroad(g: vec3f) -> u32 {
+  let v = vec2u(round((unpack2x16snorm(packNormal(g)) * 0.5 + 0.5) * 16383.0));
+  return (v.x << 4u) | (v.y << 18u);
+}
+fn broad(w: u32) -> vec3f { return unpackNormal(pack2x16snorm(vec2f(vec2u(w >> 4u, w >> 18u) & vec2u(16383u)) / 16383.0 * 2.0 - 1.0)); }
+
 @compute @workgroup_size(8, 8)
 fn prime(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= s.size)) { return; }
@@ -312,13 +343,12 @@ fn prime(@builtin(global_invocation_id) id: vec3u) {
   var v = vec4u(bitcast<u32>(-1.0), 0u, 0u, 0u);
   if (h.id >= 0) {
     let p = EYE + d * h.t;
-    let m = surface(h.id, p);
-    v = vec4u(bitcast<u32>(h.t), packNormal(normalAt(h.id, p)), pack4x8unorm(vec4f(sqrt(m.color), m.rough)), 0u);
+    let f = front(h, p);
+    v = vec4u(bitcast<u32>(h.t), packNormal(f.n), pack4x8unorm(vec4f(sqrt(f.m.color), f.m.rough)), packBroad(f.g) | select(0u, SCAN, f.scan));
   }
   seen[id.y * s.size.x + id.x] = v;
 }
 
-const RIM = 4u;
 const SIDES = array(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1));
 // 相鄰 4×4 個像素各查燈上不同的一點，顯示時再平均，等於每個像素查了 16 點，而且沒有雜點
 @compute @workgroup_size(8, 8)
@@ -327,10 +357,11 @@ fn quick(@builtin(global_invocation_id) id: vec3u) {
   let at = id.y * s.size.x + id.x;
   let t = bitcast<f32>(seen[at].x);
   if (t < 0.0) { return; }
-  let n = unpackNormal(seen[at].y);
-  let p = EYE + sight(vec2f(id.xy) + 0.5) * t + n * 3e-3;
+  let n = broad(seen[at].w);
+  var p = EYE + sight(vec2f(id.xy) + 0.5) * t;
   let k = f32(((id.x & 3u) * 5u + (id.y & 3u) * 4u) % 16u);
   let lamp = lampPoint(sqrt((k + 0.5) / 16.0) * vec2f(cos(k * 2.39996), sin(k * 2.39996)));
+  p += n * (1e-3 + rise((seen[at].w & SCAN) > 0u, n, normalize(lamp - p)));
   var shade = 2u;                       // 0 被擋住、1 照得到、2 背對燈，不列入平均
   if (shed(p, n, lamp) > 0.0) { shade = select(1u, 0u, blocked(p, normalize(lamp - p), distance(lamp, p))); }
   // 旁邊是別的面：這個像素的精確結果會混到兩個面，分階時不能拿來平均（見 squint）
@@ -338,9 +369,9 @@ fn quick(@builtin(global_invocation_id) id: vec3u) {
   for (var i = 0; i < 4; i++) {
     let q = vec2u(clamp(vec2i(id.xy) + SIDES[i], vec2i(0), vec2i(s.size) - 1));
     let w = seen[q.y * s.size.x + q.x];
-    rim = rim || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.9;
+    rim = rim || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(broad(w.w), n) < 0.9;
   }
-  seen[at].w = shade | select(0u, RIM, rim);
+  seen[at].w = (seen[at].w & ~7u) | shade | select(0u, RIM, rim);
 }
 
 fn softSize() -> vec2u { return (s.size + CELL - 1u) / CELL; }
@@ -371,15 +402,16 @@ fn trace(pixel: vec2f, i: u32, offset: array<vec2u, 3>) -> vec3f {
   let h = hit(EYE, d);
   if (h.id < 0) { return cool(); }
   let at = EYE + d * h.t;
-  let n = normalAt(h.id, at);
-  let m = surface(h.id, at);
-  let o = at + n * 2e-3;
+  let f = front(h, at);
+  let n = f.n;
+  let m = f.m;
   let shine = fresnel(m, max(-dot(n, d), 0.02));
 
   var light = vec3f(0.0);
   let lamp = lampPoint(disc(unit(offset[1] + i * STEP[1])));
-  let l = normalize(lamp - o);
-  let e = shed(o, n, lamp);
+  let l = normalize(lamp - at);
+  let o = at + f.g * rise(f.scan, f.g, l);
+  let e = shed(o, n, lamp) * calm(n, f.g, l);
   if (e > 0.0 && !blocked(o, l, distance(lamp, o))) {
     var glow = m.color * (1.0 - shine);
     if (m.rough > 0.0) { glow += min(shine * gloss(n, -d, l, m.rough), 20.0); }
@@ -387,7 +419,7 @@ fn trace(pixel: vec2f, i: u32, offset: array<vec2u, 3>) -> vec3f {
   }
 
   let r = unit(offset[2] + i * STEP[2]);
-  let next = lift(at, n);
+  let next = lift(at, f.g);
   if (chance() < shine) {
     let a2 = pow(m.rough, 4.0);
     let c = sqrt((1.0 - r.x) / (1.0 + (a2 - 1.0) * r.x));
@@ -427,6 +459,7 @@ fn preview(pixel: vec2u) -> vec3f {
   let t = bitcast<f32>(v.x);
   if (t < 0.0) { return cool(); }
   let n = unpackNormal(v.y);
+  let g = broad(v.w);
   let d = sight(vec2f(pixel) + 0.5);
   let p = EYE + d * t;
   let c = unpack4x8unorm(v.z);
@@ -441,7 +474,7 @@ fn preview(pixel: vec2u) -> vec3f {
       let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y), vec2i(0), last));
       let w = seen[q.y * s.size.x + q.x];
       let lit = w.w & 3u;
-      if (lit == 2u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.8) { continue; }
+      if (lit == 2u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(broad(w.w), g) < 0.8) { continue; }
       let share = f32((4 - abs(x)) * (4 - abs(y))) / 256.0;
       open += share * f32(lit);
       all += share;
@@ -458,11 +491,11 @@ fn preview(pixel: vec2u) -> vec3f {
       let cell = vec2i(floor(home)) + vec2i(x, y);
       if (any(cell < vec2i(0)) || any(cell >= size)) { continue; }
       let near = softPixel(vec2u(cell));
-      let g = seen[near.y * s.size.x + near.x];
-      let far = bitcast<f32>(g.x);
+      let c = seen[near.y * s.size.x + near.x];
+      let far = bitcast<f32>(c.x);
       let away = vec2f(cell) - home;
       let q = EYE + sight(vec2f(near) + 0.5) * far;
-      let w = exp(-dot(away, away) * 0.22) * (pow(max(dot(unpackNormal(g.y), n), 0.0), 6.0) * exp(-12.0 * abs(dot(q - p, n))) + 1e-4);
+      let w = exp(-dot(away, away) * 0.22) * (pow(max(dot(broad(c.w), g), 0.0), 6.0) * exp(-12.0 * abs(dot(q - p, g))) + 1e-4);
       back += soft[cell.y * size.x + cell.x].rgb * w;
       weight += w;
     }
@@ -470,7 +503,10 @@ fn preview(pixel: vec2u) -> vec3f {
   back /= max(weight, 1e-6);
 
   var e = 0.0;
-  for (var k = 0.0; k < 4.0; k += 1.0) { e += 0.25 * shed(p, n, lampPoint(0.7 * vec2f(cos(k * 1.5708 + 0.4), sin(k * 1.5708 + 0.4)))); }
+  for (var k = 0.0; k < 4.0; k += 1.0) {
+    let lamp = lampPoint(0.7 * vec2f(cos(k * 1.5708 + 0.4), sin(k * 1.5708 + 0.4)));
+    e += 0.25 * shed(p, n, lamp) * calm(n, g, normalize(lamp - p));
+  }
   let shine = fresnel(m, max(-dot(n, d), 0.02));
   var glow = m.color * (1.0 - shine);
   if (m.rough > 0.0) {
@@ -486,7 +522,7 @@ fn preview(pixel: vec2u) -> vec3f {
 fn squint(pixel: vec2u) -> vec3f {
   let v = seen[pixel.y * s.size.x + pixel.x];
   let t = bitcast<f32>(v.x);
-  let n = unpackNormal(v.y);
+  let n = broad(v.w);
   let last = vec2i(s.size) - 1;
   var total = vec4f(0.0);
   for (var y = -3; y <= 3; y++) {
@@ -495,7 +531,7 @@ fn squint(pixel: vec2u) -> vec3f {
       let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y) * 2, vec2i(0), last));
       let at = q.y * s.size.x + q.x;
       let w = seen[at];
-      if (w.w >= RIM || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.9) { continue; }
+      if ((w.w & RIM) > 0u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(broad(w.w), n) < 0.9) { continue; }
       total += sum[at];
     }
   }
