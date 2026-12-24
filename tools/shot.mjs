@@ -191,6 +191,21 @@ await pick(pc, '靜物組')
   await light(pc, -0.42, 0.26)
 }
 
+// 透明的杯子：看得到後面的背景布，剪影是實心的，猜題會說明不能考
+await pick(pc, '酒杯')
+{
+  const see = Math.abs(await tone(pc, 0.5, 0.18) - await tone(pc, 0.57, 0.1))
+  await pc.locator('#panel label').getByText('剪影', { exact: true }).click()
+  await pc.waitForTimeout(300)
+  const solid = await tone(pc, 0.5, 0.18)
+  await pick(pc, '不分')
+  await pc.locator('#panel label').getByText('猜題', { exact: true }).click()
+  const quiz = await pc.locator('#quiz p').textContent()
+  await pick(pc, '不標示')
+  console.log('透明的杯子', { 和背景差: see, 剪影: solid }, quiz, see < 25 && solid > 215 && quiz.includes('透明') ? '通過' : '不通過')
+}
+await pick(pc, '靜物組')
+
 // 計時作畫：碰到畫面不會動到燈，倒數照時鐘走，結束後面板回來
 {
   const lamp = () => pc.evaluate(() => document.querySelector('#lamp').style.left), text = () => pc.locator('#clock b').textContent()

@@ -1,6 +1,6 @@
 import traceCode from './trace.wgsl?raw'
 import shapesCode from './shapes.wgsl?raw'
-import { pack, scansIn, shader, type Put } from './scenes'
+import { hasGlass, pack, scansIn, shader, type Put } from './scenes'
 import { unpackScan } from './scan'
 import { sortTones, TONES, type Tones } from './tones'
 
@@ -21,14 +21,14 @@ const ENOUGH = 512         // 精確結果累積到這個次數就停止計算�
 const READY = 60           // 換場景時，累積到這個次數（精確結果完全淡入）才揭開畫面
 const BUDGET = 12          // 每一輪精確計算希望 GPU 花的毫秒數
 const MAX_PIXELS = 2e6
-const UNIFORM = 64 + 6 * 48
+const UNIFORM = 64 + 10 * 48
 const GRID = [128, 84, 128]
 const CORE = 64            // 掃描模型的 3D 格子每邊幾格
 
 type Pass = 'bake' | 'prime' | 'quick' | 'bounce' | 'measure' | 'refine'
 const PASSES: Pass[] = ['bake', 'prime', 'quick', 'bounce', 'measure', 'refine']
-/** 順序就是 trace.wgsl 和 scan.wgsl 的 binding 編號 */
-const NAMES = ['s', 'sum', 'grid', 'sampler', 'bakeTo', 'seen', 'soft', 'mesh', 'skin', 'bump', 'matte', 'core', 'coreTo', 'raw', 'zones']
+/** 順序就是 trace.wgsl、scan.wgsl、glass.wgsl 的 binding 編號 */
+const NAMES = ['s', 'sum', 'grid', 'sampler', 'bakeTo', 'seen', 'soft', 'mesh', 'skin', 'bump', 'matte', 'core', 'coreTo', 'raw', 'zones', 'bent']
 const HUES = `const HUES = array(${TONES.map(({ hue }) => `vec3f(${[1, 3, 5].map((i) => (parseInt(hue.slice(i, i + 2), 16) / 255).toFixed(3))})`)});\n`
 
 /** 畫面計算。場景變動時先用快速近似顯示，停手後在背後算精確結果，乾淨了再淡入（見 trace.wgsl） */
@@ -48,7 +48,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
 
   let loaded: Put[] | undefined, loading: Put[] | undefined
   let pipes: Record<Pass, GPUComputePipeline> & { show: GPURenderPipeline }
-  let buffers: Record<'sum' | 'seen' | 'soft' | 'raw' | 'zones' | 'read', GPUBuffer> | undefined
+  let buffers: Record<'sum' | 'seen' | 'soft' | 'raw' | 'zones' | 'read' | 'bent', GPUBuffer> | undefined
   let groups: Record<Pass | 'show', GPUBindGroup> | undefined
   let baked = '', primed = '', lit = '', measured = ''       // 目前算好的是哪一種狀態，不同才重算
   let shown = '', sorted = 0                  // 畫面上目前怎麼顯示、五大調分過幾次
@@ -129,7 +129,8 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     if (!w || !h) return false
     const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(MAX_PIXELS / (w * h))) * shrink
     const width = Math.round(w * ratio), height = Math.round(h * ratio)
-    if (!buffers || canvas.width !== width || canvas.height !== height) {
+    const bent = hasGlass(loaded!) ? width * height * 16 : 16        // 只有杯子的場景會用到
+    if (!buffers || canvas.width !== width || canvas.height !== height || buffers.bent.size !== bent) {
       canvas.width = width
       canvas.height = height
       for (const b of Object.values(buffers ?? {})) b.destroy()
@@ -137,21 +138,22 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
       buffers = {
         sum: storage(width * height * 16), seen: storage(width * height * 16), soft: storage(cells * 16),
         raw: storage(cells * 4, GPUBufferUsage.COPY_SRC), zones: storage(cells * 4, GPUBufferUsage.COPY_DST),
+        bent: storage(bent),
         read: device.createBuffer({ size: cells * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
       }
       groups = undefined
       primed = lit = measured = ''
     }
     if (!groups) {
-      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft }, raw: { buffer: buffers.raw }, zones: { buffer: buffers.zones }, ...scan?.views }
+      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft }, raw: { buffer: buffers.raw }, zones: { buffer: buffers.zones }, bent: { buffer: buffers.bent }, ...scan?.views }
       const group = (pass: Pass | 'show', ...use: string[]) => device.createBindGroup({
         layout: pipes[pass].getBindGroupLayout(0), entries: use.map((n) => ({ binding: NAMES.indexOf(n), resource: all[n as keyof typeof all]! })),
       })
-      const far = scan ? ['mesh', 'core'] : [], face = scan ? [...far, 'skin', 'bump', 'matte'] : [], smooth = scan ? ['sampler'] : []
+      const far = scan ? ['mesh', 'core'] : [], face = scan ? [...far, 'skin', 'bump', 'matte'] : [], smooth = scan ? ['sampler'] : [], glass = hasGlass(loaded!) ? ['bent'] : []
       groups = {
-        bake: group('bake', 's', 'bakeTo', ...smooth, ...far), prime: group('prime', 's', 'seen', ...smooth, ...face), quick: group('quick', 's', 'seen', ...smooth, ...far),
-        bounce: group('bounce', 's', 'grid', 'sampler', 'seen', 'soft', ...far), refine: group('refine', 's', 'sum', 'grid', 'sampler', ...face),
-        measure: group('measure', 's', 'seen', 'soft', 'raw'), show: group('show', 's', 'sum', 'seen', 'soft', 'zones'),
+        bake: group('bake', 's', 'bakeTo', ...smooth, ...far), prime: group('prime', 's', 'seen', ...smooth, ...face, ...glass), quick: group('quick', 's', 'seen', ...smooth, ...far, ...glass),
+        bounce: group('bounce', 's', 'grid', 'sampler', 'seen', 'soft', ...far, ...glass), refine: group('refine', 's', 'sum', 'grid', 'sampler', ...face),
+        measure: group('measure', 's', 'seen', 'soft', 'raw', ...glass), show: group('show', 's', 'sum', 'seen', 'soft', 'zones', ...glass),
       }
     }
     return true

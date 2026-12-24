@@ -196,5 +196,10 @@ fn voxels(@builtin(global_invocation_id) id: vec3u) {
   let w = vec3f(1.0 - face.at.x - face.at.y, face.at);
   let out = dot(p - (a.p * w.x + b.p * w.y + c.p * w.z), a.n * w.x + b.n * w.y + c.n * w.z);
   let color = textureSampleLevel(skin, smoothly, a.uv * w.x + b.uv * w.y + c.uv * w.z, slot, 4.0).rgb;
-  textureStore(coreTo, id, vec4f(color, sqrt(best) * select(-1.0, 1.0, out >= 0.0)));
+  var far = sqrt(best) * select(-1.0, 1.0, out >= 0.0);
+  if (isSheet(i32(slot))) {
+    // 布只有一層：背面當成薄薄一片，不然整個背後都會變成實心；超出布邊的地方不算背面
+    far = select(max(far, -far - 0.07), sqrt(best), abs(out) < 0.93 * sqrt(best));
+  }
+  textureStore(coreTo, id, vec4f(color, far));
 }

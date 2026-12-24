@@ -2,8 +2,8 @@ import './style.css'
 import './draw'
 import { createTracer, type Scene } from './tracer'
 import { drawGuides, type Box } from './guides'
-import { GROUPS } from './scenes'
-import { findSpots, FIVE, pickCell, TONES, type Spots, type Tones } from './tones'
+import { GROUPS, onlyGlass } from './scenes'
+import { findSpots, FIVE, pickCell, TABLE, TONES, type Spots, type Tones } from './tones'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('view'), dome = $('dome'), lamp = $('lamp')
@@ -58,8 +58,9 @@ function setTones() {
   scene.tones = { off: picked('guide') === 'box' ? 1 : 0, show: 2, quiz: 1 }[mode]!      // 比例線的外框也要用分區的結果
   cell = -1
   if (mode === 'show' && map) label(map)
-  if (mode === 'quiz') { ask.textContent = '出題中'; reveal(false); wait() }
+  if (mode === 'quiz') { ask.textContent = noTones() ? '透明的杯子沒有五大調。換別的物件，或改成石膏白就可以猜題。' : '出題中'; reveal(false); wait() }
 }
+const noTones = () => !scene.plaster && onlyGlass(scene.puts)
 /** 停手一下才出題 */
 const wait = () => { clearTimeout(timer); timer = window.setTimeout(pose, 300) }
 function reveal(yes: boolean) {
@@ -73,7 +74,7 @@ const spot = (i: number) => [(i % map!.width + 0.5) * scale(), (Math.floor(i / m
 const put = (el: HTMLElement, [x, y]: number[]) => { el.style.transform = `translate(${x}px, ${y}px)` }
 
 function pose() {
-  if (mode !== 'quiz' || !map || cell >= 0) return
+  if (mode !== 'quiz' || !map || cell >= 0 || noTones()) return
   cell = pickCell(map, 50 / scale(), quiz.offsetTop / scale() - 5)
   if (cell < 0) return
   put(ring, spot(cell))
@@ -110,7 +111,7 @@ function sorted(t: Tones) {
 function extent({ thing, width }: Tones): Box | undefined {
   let l = Infinity, t = Infinity, r = 0, b = 0
   for (let i = 0; i < thing.length; i++) {
-    if (thing[i] >= 6) continue
+    if (thing[i] >= TABLE) continue
     const x = i % width, y = Math.floor(i / width)
     if (x < l) l = x
     if (x >= r) r = x + 1

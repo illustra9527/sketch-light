@@ -11,7 +11,7 @@ export const TONES = [
 ]
 export const FIVE = TONES.slice(0, 5)
 const [LIGHT, HALF, EDGE, BOUNCE, CAST, DARK] = [1, 2, 3, 4, 5, 6]
-const TABLE = 6                       // 物件編號 0～5，6 是桌面、7 是背景布
+export const TABLE = 14               // 物件編號 0～13，14 是桌面、15 是背景布
 const LIT = 1, AWAY = 2               // 燈照的情形，見 trace.wgsl 的 quick
 const FAINT = 0.036                   // 彈回來的光要超過這個量才看得出反光；房間本身的微光約 0.03
 
@@ -50,23 +50,23 @@ function soften(v: Float32Array, cells: number[], raw: Uint32Array, width: numbe
   for (const step of [4, 2, 1, 3]) {
     const old = v.slice()
     for (const i of cells) {
-      const same = raw[i] & 31
+      const same = raw[i] & 63
       let sum = old[i], n = 1
       for (let k = 0; k < 4; k++) {
         const j = i + (k < 2 ? step : step * width) * (k & 1 ? 1 : -1)
-        if ((raw[j] & 31) === same) { sum += old[j]; n++ }
+        if ((raw[j] & 63) === same) { sum += old[j]; n++ }
       }
       v[i] = sum / n
     }
   }
 }
 
-/** raw 來自 trace.wgsl 的 measure：低 3 位元是物件，接著 2 位元是燈照的情形，11 位元是面向燈的程度，16 位元是彈光 */
+/** raw 來自 trace.wgsl 的 measure：低 4 位元是物件，接著 2 位元是燈照的情形，10 位元是面向燈的程度，16 位元是彈光 */
 export function sortTones(raw: Uint32Array, width: number, height: number): Tones {
   const n = raw.length, zone = new Uint8Array(n), thing = new Uint8Array(n), depth = new Float32Array(n), back = new Float32Array(n)
-  const area = new Uint32Array(8), tally = () => Array.from({ length: 8 }, () => new Uint32Array(64)), lit = tally(), dark = tally(), away: number[] = []
+  const area = new Uint32Array(16), tally = () => Array.from({ length: 16 }, () => new Uint32Array(64)), lit = tally(), dark = tally(), away: number[] = []
   for (let i = 0; i < n; i++) {
-    const v = raw[i], t = thing[i] = v & 7, how = v >> 3 & 3
+    const v = raw[i], t = thing[i] = v & 15, how = v >> 4 & 3
     area[t]++
     if (t >= TABLE) continue
     if (how === LIT) lit[t][v >> 10 & 63]++
@@ -79,14 +79,14 @@ export function sortTones(raw: Uint32Array, width: number, height: number): Tone
   const bright = lit.map((c) => 0.8 * Math.max(rank(c, 0.97), 0.55)), glow = dark.map((c) => Math.max(0.35 * rank(c, 0.95), FAINT))
   spread(depth, thing, width)
   for (let i = 0; i < n; i++) {
-    const v = raw[i], t = v & 7, how = v >> 3 & 3
+    const v = raw[i], t = v & 15, how = v >> 4 & 3
     if (how === 0) zone[i] = CAST
     else if (t >= TABLE) continue
-    else if (how === LIT) zone[i] = (v >> 5 & 2047) / 2048 > bright[t] ? LIGHT : HALF
+    else if (how === LIT) zone[i] = (v >> 6 & 1023) / 1024 > bright[t] ? LIGHT : HALF
     else if (how === AWAY) zone[i] = depth[i] < 0.1 * Math.sqrt(area[t]) ? EDGE : back[i] > glow[t] ? BOUNCE : DARK
   }
   // 只有一小塊剛好過門檻的，畫面上看不出來，不算反光
-  const glowing = new Uint32Array(8), all = new Uint32Array(8)
+  const glowing = new Uint32Array(16), all = new Uint32Array(16)
   for (const i of away) { all[thing[i]]++; if (zone[i] === BOUNCE) glowing[thing[i]]++ }
   for (const i of away) if (zone[i] === BOUNCE && glowing[thing[i]] < 0.06 * all[thing[i]]) zone[i] = DARK
   for (let i = 0; i < n; i++) {
@@ -101,7 +101,7 @@ export function sortTones(raw: Uint32Array, width: number, height: number): Tone
 
 /** 每個物件的每一調，離邊緣最遠的是哪一格 */
 function deepest({ zone, thing, depth }: Tones) {
-  const best = Array.from({ length: 8 }, () => new Int32Array(7).fill(-1))
+  const best = Array.from({ length: 16 }, () => new Int32Array(7).fill(-1))
   for (let i = 0; i < zone.length; i++) if (zone[i]) {
     const b = best[thing[i]], k = zone[i]
     if (b[k] < 0 || depth[i] > depth[b[k]]) b[k] = i

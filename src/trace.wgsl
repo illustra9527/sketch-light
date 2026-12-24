@@ -26,7 +26,7 @@ struct Scene {
   things: u32,
   levels: u32,          // 明度分階：0 不分、3 或 5 階、1 剪影
   tones: u32,           // 五大調：0 不用、1 只分區、2 分區並上色
-  thing: array<Thing, 6>,
+  thing: array<Thing, 10>,
 }
 @group(0) @binding(0) var<uniform> s: Scene;
 @group(0) @binding(1) var<storage, read_write> sum: array<vec4f>;    // 精確結果：rgb 亮度總和、a 次數
@@ -43,6 +43,7 @@ struct Scene {
 const TARGET = vec3f(0.0, 1.0, 0.0);  // 燈對準的位置
 const WALL_Z = -5.0;                  // 背景布，皺摺往前凸出最多 FOLD
 const FOLD = 0.5;
+const CLOTH = vec3f(0.27, 0.33, 0.36);
 const ROOM = 0.05;                    // 房間本身微弱的光，避免暗部全黑
 const BOUNCES = 4;
 const TABLE = 100;
@@ -55,6 +56,7 @@ const LOOK = vec3f(0.0, 1.05, 0.0);
 
 const LOW = vec3f(-2.6, 0.0, -2.6);  // 3D 格子涵蓋的範圍
 const HIGH = vec3f(2.6, 3.3, 2.6);
+const GLOSSY = 0.1;                   // 玻璃亮點的粗糙度
 const CELL = 4u;                      // 反光一格涵蓋的像素邊長
 
 fn toLocal(i: u32, p: vec3f) -> vec3f {
@@ -77,12 +79,13 @@ fn march(i: u32, o: vec3f, d: vec3f, far: f32, any: bool) -> f32 {
   if (end <= 0.0) { return -1.0; }
   if (scanned(s.thing[i].kind) >= 0) { return scanHit(scanned(s.thing[i].kind), toLocal(i, o), toLocal(i, s.thing[i].at + d), end, any); }
   var t = max(-b - sqrt(k), 0.0);
-  for (var n = 0; n < 80 && t < end; n++) {
-    let h = gap(i, o + d * t);
+  var h = 1.0;
+  for (var n = 0; n < 128 && t < end; n++) {
+    h = gap(i, o + d * t);
     if (h < 5e-4) { return t; }
     t += h;
   }
-  return -1.0;
+  return select(-1.0, t, !any && t < end && h < 0.01);      // 視線貼著表面擦過，步數用完了還沒碰到：算碰到，邊緣才不會有破洞
 }
 
 fn folds(x: f32, y: f32) -> f32 {
@@ -119,8 +122,9 @@ fn hit(o: vec3f, d: vec3f) -> Hit {
   }
   return h;
 }
+/** 被不透明的東西擋住；杯子另外由 filtered() 算 */
 fn covered(o: vec3f, d: vec3f, far: f32) -> bool {
-  for (var i = 0u; i < s.things; i++) { if (march(i, o, d, far, true) >= 0.0) { return true; } }
+  for (var i = 0u; i < s.things; i++) { if (!glassAt(i) && march(i, o, d, far, true) >= 0.0) { return true; } }
   return false;
 }
 /** 背景布的皺摺也會擋住自己 */
@@ -146,7 +150,7 @@ fn surface(id: i32, p: vec3f) -> Paint {
   else if (id == TABLE_FAR) {
     if (s.table == 0u) { m = Paint(vec3f(0.22, 0.12, 0.058), 0.0); } else { m = tablePaint(s.table, p); }
   }
-  else if (id == WALL) { m = Paint(vec3f(0.27, 0.33, 0.36), 0.0); }
+  else if (id == WALL) { m = Paint(CLOTH, 0.0); }
   else {
     m = paint(s.thing[id].kind, toLocal(u32(id), p));
     if (s.plaster == 1u) { return Paint(vec3f(0.8), 0.0); }
@@ -157,13 +161,39 @@ fn surface(id: i32, p: vec3f) -> Paint {
 
 /** 視線直接打到的那一點，要緊接在 hit() 之後呼叫。g 是不含細微凹凸的法線 */
 struct Front { n: vec3f, g: vec3f, m: Paint, scan: bool }
-fn front(h: Hit, p: vec3f) -> Front {
+fn front(h: Hit, p: vec3f, d: vec3f) -> Front {
   if (h.id >= TABLE || scanned(s.thing[h.id].kind) < 0) { let n = normalAt(h.id, p); return Front(n, n, surface(h.id, p), false); }
   let it = s.thing[h.id];
   let k = scanSkin(h.t * zoom() / f32(s.size.y) / it.scale);
   var m = k.m;
   if (s.plaster == 1u) { m = Paint(vec3f(0.8), 0.0); }
-  return Front(fromLocal(it.turn, k.n), fromLocal(it.turn, k.g), m, true);
+  let g = fromLocal(it.turn, k.g);
+  let side = select(1.0, -1.0, isSheet(scanned(it.kind)) && dot(g, d) > 0.0);      // 看到布的背面
+  return Front(fromLocal(it.turn, k.n) * side, g * side, m, true);
+}
+
+/** 視線最後看到什麼：遇到杯子就穿過去。cup 是最先碰到的杯子，沒有就是 -1 */
+struct Sight { h: Hit, p: vec3f, d: vec3f, keep: vec3f, left: f32, glow: f32, cup: i32 }
+fn see(toward: vec3f, pick: bool) -> Sight {
+  var v = Sight(Hit(0.0, -1), EYE, toward, vec3f(1.0), 1.0, 0.0, -1);
+  var far = 0.0;
+  for (var k = 0; k < 6; k++) {
+    v.h = hit(v.p, v.d);
+    let clear = v.h.id >= 0 && v.h.id < TABLE && glassAt(u32(v.h.id));
+    far += max(v.h.t, 0.0);
+    if (!clear) { break; }
+    if (v.cup < 0) { v.cup = v.h.id; }
+    let w = through(u32(v.h.id), v.p + v.d * max(v.h.t - 2e-3, 0.0), v.d, pick, false);
+    v.glow += w.glow * v.keep.g;
+    v.keep *= w.keep;
+    v.left *= w.left;
+    v.p = w.p;
+    v.d = w.d;
+    v.h.id = -1;
+  }
+  v.p += v.d * v.h.t;
+  v.h.t = far;
+  return v;
 }
 
 fn look(p: vec3f) -> vec4f { return textureSampleLevel(grid, smoothly, (p - LOW) / (HIGH - LOW), 0.0); }
@@ -269,7 +299,13 @@ fn calm(n: vec3f, g: vec3f, l: vec3f) -> f32 {
 }
 /** 查影子時離開表面多遠。掃描的表面有細小起伏，光擦過去會互相擋住，把明暗交界切成硬邊；越斜就離得越遠，越過這些起伏 */
 fn rise(scan: bool, g: vec3f, l: vec3f) -> f32 { return 2e-3 + select(0.0, 0.035 * (1.0 - max(dot(g, l), 0.0)), scan); }
-fn fresnel(m: Paint, nv: f32) -> f32 { return select(0.0, 0.04 + 0.96 * pow(1.0 - nv, 5.0) * (1.0 - m.rough), m.rough > 0.0); }
+/** 粗糙度，去掉表示金屬的 1 */
+fn grain(m: Paint) -> f32 { return select(m.rough, m.rough - 1.0, m.rough > 1.0); }
+/** 有多少比例的光被表面直接反射；金屬本來就反射一大半 */
+fn fresnel(m: Paint, nv: f32) -> f32 {
+  let base = select(0.04, 0.55, m.rough > 1.0);
+  return select(0.0, base + (1.0 - base) * pow(1.0 - nv, 5.0) * (1.0 - grain(m)), m.rough > 0.0);
+}
 /** 光澤的亮點 */
 fn gloss(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
   let a2 = pow(rough, 4.0);
@@ -309,9 +345,10 @@ fn gather(start: vec3f, toward: vec3f) -> vec3f {
 @compute @workgroup_size(4, 4, 4)
 fn bake(@builtin(global_invocation_id) id: vec3u) {
   let p = LOW + (vec3f(id) + 0.5) / vec3f(textureDimensions(bakeTo)) * (HIGH - LOW);
-  var near = 1e9;
+  var near = 10.0;
   var which = 0;
   for (var i = 0u; i < s.things; i++) {
+    if (glassAt(i)) { continue; }
     let g = gap(i, p);
     if (g < near) { near = g; which = i32(i); }
   }
@@ -333,27 +370,34 @@ fn unpackNormal(v: u32) -> vec3f {
 
 const RIM = 4u;
 const SCAN = 8u;
-// 影子那一格的低 7 位元放影子、是不是邊緣（RIM）、是不是掃描模型（SCAN）、看到哪個物件（6 桌面、7 背景布），其餘 25 位元放不含細微凹凸的法線
-const FINE = vec2f(4095.0, 8191.0);
+// 影子那一格的低 4 位元放影子、是不是邊緣（RIM）、是不是掃描模型（SCAN），接著 4 位元是看到哪個物件（14 桌面、15 背景布），其餘 24 位元放不含細微凹凸的法線
+const FINE = vec2f(4095.0);
+const OTHERS = 14u;
 fn packBroad(g: vec3f) -> u32 {
   let v = vec2u(round((unpack2x16snorm(packNormal(g)) * 0.5 + 0.5) * FINE));
-  return (v.x << 7u) | (v.y << 19u);
+  return (v.x << 8u) | (v.y << 20u);
 }
-fn broad(w: u32) -> vec3f { return unpackNormal(pack2x16snorm(vec2f(vec2u(w >> 7u, w >> 19u) & vec2u(FINE)) / FINE * 2.0 - 1.0)); }
-fn owner(w: u32) -> u32 { return (w >> 4u) & 7u; }
+fn broad(w: u32) -> vec3f { return unpackNormal(pack2x16snorm(vec2f(vec2u(w >> 8u, w >> 20u) & vec2u(FINE)) / FINE * 2.0 - 1.0)); }
+fn owner(w: u32) -> u32 { return (w >> 4u) & 15u; }
 
 @compute @workgroup_size(8, 8)
 fn prime(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= s.size)) { return; }
-  let d = sight(vec2f(id.xy) + 0.5);
-  let h = hit(EYE, d);
+  let e = see(sight(vec2f(id.xy) + 0.5), false);
+  let clear = e.cup >= 0;
   var v = vec4u(bitcast<u32>(-1.0), 0u, 0u, 0u);
-  if (h.id >= 0) {
-    let p = EYE + d * h.t;
-    let f = front(h, p);
-    v = vec4u(bitcast<u32>(h.t), packNormal(f.n), pack4x8unorm(vec4f(sqrt(f.m.color), f.m.rough)), packBroad(f.g) | select(0u, SCAN, f.scan) | (u32(select(h.id, h.id - TABLE + 6, h.id >= TABLE)) << 4u));
+  var who = OTHERS + 1u;
+  if (e.h.id >= 0) {
+    let f = front(e.h, e.p, e.d);
+    who = u32(select(e.h.id, e.h.id - TABLE + i32(OTHERS), e.h.id >= TABLE));
+    let color = mix(CLOTH, f.m.color * e.keep, 0.5 + 0.5 * e.left);        // 杯子表面會反射一點背景布
+    v = vec4u(bitcast<u32>(select(e.h.t, distance(EYE, e.p), clear)), packNormal(f.n), pack4x8unorm(vec4f(sqrt(color), 0.5 * select(f.m.rough, 0.0, clear))), packBroad(f.g) | select(0u, SCAN, f.scan));
   }
-  seen[id.y * s.size.x + id.x] = v;
+  if (clear) { who = u32(e.cup); }          // 輪廓算杯子的
+  v.w |= who << 4u;
+  let at = id.y * s.size.x + id.x;
+  seen[at] = v;
+  remember(at, select(vec4f(0.0, 0.0, 0.0, -1.0), vec4f(e.p, 0.0), clear));
 }
 
 const SIDES = array(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1));
@@ -363,9 +407,13 @@ fn quick(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= s.size)) { return; }
   let at = id.y * s.size.x + id.x;
   let t = bitcast<f32>(seen[at].x);
+  var p = placeOf(id.xy, t);
+  if (sparkle(at) >= 0.0) {
+    gleam = vec4f(s.light, sqrt(min(GLOSSY * GLOSSY + 0.35 * s.lightSize / distance(s.light, TARGET), 1.0)));
+    remember(at, vec4f(p, see(sight(vec2f(id.xy) + 0.5), false).glow));
+  }
   if (t < 0.0) { return; }
   let n = broad(seen[at].w);
-  var p = EYE + sight(vec2f(id.xy) + 0.5) * t;
   let k = f32(((id.x & 3u) * 5u + (id.y & 3u) * 4u) % 16u);
   let lamp = lampPoint(sqrt((k + 0.5) / 16.0) * vec2f(cos(k * 2.39996), sin(k * 2.39996)));
   p += n * (1e-3 + rise((seen[at].w & SCAN) > 0u, n, normalize(lamp - p)));
@@ -374,6 +422,8 @@ fn quick(@builtin(global_invocation_id) id: vec3u) {
     let l = normalize(lamp - p);
     shade = 1u;
     if (covered(p, l, distance(lamp, p))) { shade = 0u; } else if (creased(p, l)) { shade = 3u; }
+    // 只穿過一部分的光：讓 16 個像素裡有同樣比例的照得到
+    else if (dot(filtered(p, l), vec3f(0.2126, 0.7152, 0.0722)) < (f32((u32(k) * 7u + 3u) % 16u) + 0.5) / 16.0) { shade = 0u; }
   }
   // 旁邊是別的面：這個像素的精確結果會混到兩個面，分階時不能拿來平均（見 squint）
   var rim = false;
@@ -398,7 +448,7 @@ fn bounce(@builtin(global_invocation_id) id: vec3u) {
   var light = vec3f(0.0);
   if (t >= 0.0) {
     let n = unpackNormal(v.y);
-    let p = lift(EYE + sight(vec2f(pixel) + 0.5) * t, n);
+    let p = lift(placeOf(pixel, t), n);
     seed = (id.y * size.x + id.x) * 9781u + 1u;    // 每次用同一組亂數，移動燈時不會閃爍
     let offset = vec2u(random(), random());
     for (var i = 0u; i < 12u; i++) { light += gather(p, scatter(n, unit(offset + i * STEP[0]))) / 12.0; }
@@ -409,30 +459,32 @@ fn bounce(@builtin(global_invocation_id) id: vec3u) {
 // ---------- 精確 ----------
 
 fn trace(pixel: vec2f, i: u32, offset: array<vec2u, 3>) -> vec3f {
-  let d = sight(pixel + unit(offset[0] + i * STEP[0]));
-  let h = hit(EYE, d);
-  if (h.id < 0) { return cool(); }
-  let at = EYE + d * h.t;
-  let f = front(h, at);
+  let lamp = lampPoint(disc(unit(offset[1] + i * STEP[1])));
+  gleam = vec4f(lamp, GLOSSY);
+  let v = see(sight(pixel + unit(offset[0] + i * STEP[0])), true);
+  let sparks = warm() * v.glow;
+  if (v.h.id < 0) { return cool() * v.keep + sparks; }
+  let d = v.d;
+  let at = v.p;
+  let f = front(v.h, at, d);
   let n = f.n;
   let m = f.m;
   let shine = fresnel(m, max(-dot(n, d), 0.02));
 
   var light = vec3f(0.0);
-  let lamp = lampPoint(disc(unit(offset[1] + i * STEP[1])));
   let l = normalize(lamp - at);
   let o = at + f.g * rise(f.scan, f.g, l);
   let e = shed(o, n, lamp) * calm(n, f.g, l);
   if (e > 0.0 && !blocked(o, l, distance(lamp, o))) {
     var glow = m.color * (1.0 - shine);
-    if (m.rough > 0.0) { glow += min(shine * gloss(n, -d, l, m.rough), 20.0); }
-    light = warm() * glow * e;
+    if (m.rough > 0.0) { glow += min(shine * gloss(n, -d, l, grain(m)), 20.0); }
+    light = warm() * glow * e * filtered(o, l);
   }
 
   let r = unit(offset[2] + i * STEP[2]);
   let next = lift(at, f.g);
   if (chance() < shine) {
-    let a2 = pow(m.rough, 4.0);
+    let a2 = pow(grain(m), 4.0);
     let c = sqrt((1.0 - r.x) / (1.0 + (a2 - 1.0) * r.x));
     let sine = sqrt(1.0 - c * c);
     let mirrored = reflect(d, basis(n) * vec3f(sine * cos(2.0 * PI * r.y), sine * sin(2.0 * PI * r.y), c));
@@ -440,7 +492,7 @@ fn trace(pixel: vec2f, i: u32, offset: array<vec2u, 3>) -> vec3f {
   } else {
     light += m.color * gather(next, scatter(n, r));
   }
-  return light;
+  return light * v.keep + sparks;
 }
 
 @compute @workgroup_size(8, 8)
@@ -478,7 +530,7 @@ fn bounced(pixel: vec2u, p: vec3f, g: vec3f) -> vec3f {
       let c = seen[near.y * s.size.x + near.x];
       let far = bitcast<f32>(c.x);
       let away = vec2f(cell) - home;
-      let q = EYE + sight(vec2f(near) + 0.5) * far;
+      let q = placeOf(near, far);
       let w = exp(-dot(away, away) * 0.22) * (pow(max(dot(broad(c.w), g), 0.0), 6.0) * exp(-12.0 * abs(dot(q - p, g))) + 1e-4);
       back += soft[cell.y * size.x + cell.x].rgb * w;
       weight += w;
@@ -507,13 +559,14 @@ fn lamplight(pixel: vec2u, t: f32, g: vec3f) -> vec3f {
 fn preview(pixel: vec2u) -> vec3f {
   let v = seen[pixel.y * s.size.x + pixel.x];
   let t = bitcast<f32>(v.x);
-  if (t < 0.0) { return cool(); }
+  let sparks = warm() * max(sparkle(pixel.y * s.size.x + pixel.x), 0.0);
+  if (t < 0.0) { return cool() + sparks; }
   let n = unpackNormal(v.y);
   let g = broad(v.w);
   let d = sight(vec2f(pixel) + 0.5);
-  let p = EYE + d * t;
+  let p = placeOf(pixel, t);
   let c = unpack4x8unorm(v.z);
-  let m = Paint(c.rgb * c.rgb, c.a);
+  let m = Paint(c.rgb * c.rgb, c.a * 2.0);
   let light = lamplight(pixel, t, g);
   let open = light.x / max(light.z, 0.25);
   let back = bounced(pixel, p, g);
@@ -527,14 +580,14 @@ fn preview(pixel: vec2u) -> vec3f {
   var glow = m.color * (1.0 - shine);
   if (m.rough > 0.0) {
     // 燈越大，亮點越大也越柔
-    let a = m.rough * m.rough;
+    let a = grain(m) * grain(m);
     let wide = min(a + 0.35 * s.lightSize / distance(s.light, p), 1.0);
     glow += min(shine * gloss(n, -d, normalize(s.light - p), sqrt(wide)), 20.0);
   }
-  return warm() * glow * e * open + back * (m.color * (1.0 - shine) + shine);
+  return warm() * glow * e * open + back * (m.color * (1.0 - shine) + shine) + sparks;
 }
 
-/** 替 tones.ts 準備資料，每 4×4 個像素一格。從低位元起：看到哪個物件 3、燈照的情形 2（同 quick 的 shade）、面向燈的程度 11、彈回來多少 16 */
+/** 替 tones.ts 準備資料，每 4×4 個像素一格。從低位元起：看到哪個物件 4、燈照的情形 2（同 quick 的 shade）、面向燈的程度 10、彈回來多少 16 */
 @compute @workgroup_size(8, 8)
 fn measure(@builtin(global_invocation_id) id: vec3u) {
   let size = softSize();
@@ -542,8 +595,9 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
   let pixel = softPixel(id.xy);
   let v = seen[pixel.y * s.size.x + pixel.x];
   let t = bitcast<f32>(v.x);
-  var cell = 31u;
-  if (t >= 0.0) {
+  var cell = 63u;
+  if (sparkle(pixel.y * s.size.x + pixel.x) >= 0.0) { cell = owner(v.w) | (3u << 4u); }      // 透明的杯子沒有五大調
+  else if (t >= 0.0) {
     let who = owner(v.w);
     var count: array<u32, 4>;
     for (var k = 0u; k < 16u; k++) {
@@ -554,14 +608,14 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
     var how = 0u;
     for (var k = 1u; k < 4u; k++) { if (count[k] > count[how]) { how = k; } }
     let g = broad(v.w);
-    let p = EYE + sight(vec2f(pixel) + 0.5) * t;
+    let p = placeOf(pixel, t);
     let facing = dot(g, normalize(s.light - p));
-    if (how == 0u && facing < 0.12 && who < 6u) { how = 2u; }     // 光擦過去、被自己的起伏擋住，算是背光
+    if (how == 0u && facing < 0.12 && who < OTHERS) { how = 2u; }     // 光擦過去、被自己的起伏擋住，算是背光
     else if (how == 2u && facing > 0.05) { how = 3u; }            // 不是背光，是在照射範圍外
     let back = dot(bounced(pixel, p, g), vec3f(0.2126, 0.7152, 0.0722));
     // 面向燈的程度不管遠近，同一個平面才會是同一調
     let toward = max(dot(g, normalize(s.light - TARGET)), 0.0);
-    cell = who | (how << 3u) | (u32(toward * 2047.0) << 5u) | (u32(min(back, 1.0) * 65535.0) << 16u);
+    cell = who | (how << 4u) | (u32(toward * 1023.0) << 6u) | (u32(min(back, 1.0) * 65535.0) << 16u);
   }
   raw[id.y * size.x + id.x] = cell;
 }
@@ -572,7 +626,7 @@ fn tint(pixel: vec2u, gray: f32) -> vec3f {
   let size = vec2i(softSize());
   let v = seen[pixel.y * s.size.x + pixel.x];
   let who = owner(v.w);
-  if (who >= 6u) {      // 桌面和背景布只有投影，直接看影子，邊緣才細緻
+  if (who >= OTHERS) {      // 桌面和背景布只有投影，直接看影子，邊緣才細緻
     let light = lamplight(pixel, bitcast<f32>(v.x), broad(v.w));
     return mix(vec3f(gray), dye(5, gray), smoothstep(0.42, 0.58, light.y / max(light.z, 1e-3)) * step(0.0, bitcast<f32>(v.x)));
   }
@@ -625,8 +679,7 @@ fn figure(pixel: vec2u) -> f32 {
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y), vec2i(0), vec2i(s.size) - 1));
-      let v = seen[q.y * s.size.x + q.x];
-      if (bitcast<f32>(v.x) >= 0.0 && owner(v.w) < 6u) { sum += f32((2 - abs(x)) * (2 - abs(y))) / 16.0; }
+      if (owner(seen[q.y * s.size.x + q.x].w) < OTHERS) { sum += f32((2 - abs(x)) * (2 - abs(y))) / 16.0; }
     }
   }
   return sum;
