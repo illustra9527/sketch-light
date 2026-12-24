@@ -29,7 +29,7 @@
     "applicationCategory": "EducationalApplication",
     "operatingSystem": "Any",
     "browserRequirements": "需要支援 WebGPU 的瀏覽器：新版 Chrome、Edge、Safari；iOS 26 以上，或 Android 12 以上配 Chrome",
-    "featureList": ["移動光源的方向與距離", "調整燈的大小與照射範圍", "轉動物件", "切換原色與石膏白", "把明暗簡化成 5 階或 3 階", "標示五大調並練習辨認", "切換木、白、灰、黑桌面"],
+    "featureList": ["移動光源的方向與距離", "調整燈的大小與照射範圍", "轉動物件", "切換原色與石膏白", "把明暗簡化成 5 階或 3 階", "標示五大調並練習辨認", "計時作畫", "切換木、白、灰、黑桌面"],
     "inLanguage": "zh-Hant-TW",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "TWD" }
@@ -46,6 +46,7 @@
       <p aria-live="polite"></p><small></small><button id="next">下一題</button>
       <div></div>
     </section>
+    <div id="clock" role="timer"><b></b><button id="hold">暫停</button><button id="stop">結束</button></div>
     <div id="curtain" class="on" role="status">
       <svg viewBox="-44 -46 88 88" aria-hidden="true">
         <g class="side">
@@ -70,7 +71,7 @@
     <noscript><div class="note"><p>素描光影觀察台可以移動光源，觀察球、立方體、圓柱、圓錐、蘋果、梨子、檸檬、香蕉、蛋、水壺、酒瓶和馬克杯的明暗、反光與影子。使用前請開啟 JavaScript。</p><a href="guide/">看圖文版的光影教學</a></div></noscript>
   </main>
   <aside id="panel">
-    <header><h1>素描光影觀察台</h1><a href="guide/">光影教學</a></header>
+    <header><h1>素描光影觀察台</h1><button id="draw">計時作畫</button><a href="guide/">光影教學</a></header>
     <div id="objects" role="group" aria-label="物件"></div>
     <div class="place">
       <div id="dome" tabindex="0" role="application" aria-label="光源位置，從上方往下看。用方向鍵移動"><div id="lamp"></div></div>
@@ -109,6 +110,15 @@
       </fieldset>
     </div>
   </aside>
+  <dialog id="timer" aria-labelledby="timer-title">
+    <form method="dialog">
+      <h2 id="timer-title">計時作畫</h2>
+      <p>開始後會固定目前的打光、收起面板，螢幕不會自動關閉。時間到會響三聲。</p>
+      <button value="5">5 分</button><button value="15">15 分</button><button value="30">30 分</button><button value="60">60 分</button>
+      <button value="150">150 分（術科考試的時間）</button>
+      <button value="">取消</button>
+    </form>
+  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

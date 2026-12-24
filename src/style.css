@@ -27,6 +27,23 @@ button { font: inherit; color: inherit; padding: 6px 0; border: 1px solid #666; 
 #quiz div button.yes:disabled { background: var(--hue); color: #1d1d1d }
 #quiz div .no { text-decoration: line-through }
 
+/* 計時作畫：只留畫面和倒數，手碰到畫面也不會動到燈 */
+#timer { width: min(360px, 100% - 32px); padding: 18px 20px; border: 0; border-radius: 8px; background: #2b2b2b; color: inherit }
+#timer::backdrop { background: #0009 }
+#timer form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px }
+#timer :is(h2, p, button:nth-of-type(n + 5)) { grid-column: 1 / -1 }
+#timer h2 { margin: 0; font-size: 17px }
+#timer p { margin: 0 0 6px; color: #c8c8c8 }
+#timer button:last-child { background: none; border-color: transparent; color: #b0b0b0 }
+#clock { display: none; position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 14px; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 8px; background: #1d1d1dd0 }
+#clock b { margin-right: 6px; font-size: 26px; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums }
+#clock button { padding: 6px 12px }
+#clock.over b { color: #ffd873 }
+.drawing { grid-template: 100% / 100% !important }
+.drawing aside { display: none }
+.drawing #clock { display: flex }
+.drawing #view { pointer-events: none }
+
 #curtain { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: #262626; opacity: 0; visibility: hidden; transition: opacity .35s, visibility .35s; pointer-events: none }
 #curtain.on { opacity: 1; visibility: visible; transition-duration: .12s }
 #curtain p { margin: 0; color: #c8c8c8 }
@@ -65,8 +82,9 @@ button { font: inherit; color: inherit; padding: 6px 0; border: 1px solid #666; 
 
 aside { padding: 12px 20px; display: flex; flex-direction: column; gap: 10px; overflow: auto; min-width: 0 }
 header { display: flex; justify-content: space-between; align-items: baseline }
-h1 { margin: 0; font-size: 18px; font-weight: 600 }
-header a { font-size: 13px }
+h1 { margin: 0; font-size: 17px; font-weight: 600 }
+header :is(a, button) { font-size: 13px }
+header button { padding: 0; border: 0; background: none; color: #ffd873; text-decoration: underline }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 legend { padding: 0; margin-bottom: 4px; font-size: 13px; color: #b0b0b0 }
 fieldset label { cursor: pointer; white-space: nowrap }
@@ -102,7 +120,9 @@ input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: #ffd873;
   .place span { display: none }
   /* 標題疊在畫面上方，不佔畫面高度，也不擋住拖動 */
   header { position: fixed; inset: 0 0 auto; padding: calc(10px + env(safe-area-inset-top)) 14px 0; pointer-events: none; text-shadow: 0 1px 3px #1d1d1d }
-  header a { padding: 6px 0; pointer-events: auto }
+  header { gap: 16px }
+  h1 { margin-right: auto }
+  header :is(a, button) { padding: 6px 0; pointer-events: auto }
   h1 { font-size: 15px }
   #objects, .looks { grid-column: 1 / -1 }
   /* 物件排成一列，左右滑動 */

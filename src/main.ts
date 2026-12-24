@@ -1,4 +1,5 @@
 import './style.css'
+import './draw'
 import { createTracer, type Scene } from './tracer'
 import { GROUPS } from './scenes'
 import { findSpots, FIVE, pickCell, TONES, type Spots, type Tones } from './tones'

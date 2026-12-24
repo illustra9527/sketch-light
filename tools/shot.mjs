@@ -145,6 +145,27 @@ for (const [name, x, y, set] of [['小燈窄光', -0.42, 0.26, { size: 0, beam: 
 let from
 await pick(pc, '靜物組')
 
+// 計時作畫：碰到畫面不會動到燈，倒數照時鐘走，結束後面板回來
+{
+  const lamp = () => pc.evaluate(() => document.querySelector('#lamp').style.left), text = () => pc.locator('#clock b').textContent()
+  await pc.locator('#draw').click()
+  await pc.locator('#timer button[value="150"]').click()
+  await pc.waitForSelector('.drawing')
+  const start = await text(), before = await lamp()
+  await pc.mouse.move(300, 400); await pc.mouse.down(); await pc.mouse.move(500, 450, { steps: 4 }); await pc.mouse.up()
+  const still = before === await lamp()
+  await pc.screenshot({ path: `${OUT}/計時作畫.png` })
+  await pc.evaluate(() => { const now = Date.now; Date.now = () => now() + 149 * 60_000; window.__now = now })
+  await pc.waitForTimeout(400)
+  const later = await text()
+  await pc.evaluate(() => { const now = window.__now; Date.now = () => now() + 151 * 60_000 })
+  await pc.waitForTimeout(400)
+  const end = await text()
+  await pc.locator('#stop').click()
+  await pc.evaluate(() => { Date.now = window.__now })
+  console.log('計時作畫', start, '→', later, '→', end, /^2:(30:00|29:59)$/.test(start) && /^00:5\d$/.test(later) && end === '時間到' && still && await pc.locator('#panel').isVisible() ? '通過' : '不通過')
+}
+
 // 拖動中：量幀率與每格的 GPU 時間，並留下拖動中與停手後的同一個畫面對照
 const b = await pc.locator('#view').boundingBox()
 await pc.mouse.move(b.x + 300, b.y + 400)
