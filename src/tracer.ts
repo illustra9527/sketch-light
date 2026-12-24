@@ -61,9 +61,9 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     return levels
   }
   /** 下載掃描模型；資料和貼圖放上顯示卡是 upload() */
-  const fetchScan = async (name: string) => ({
+  const fetchScan = async (name: string, color: string) => ({
     model: await get(`scan/${name}.bin`).then((r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).then(unpackScan),
-    pictures: await Promise.all(['color', 'normal', 'rough'].map((what) => picture(`scan/${name}-${what}.webp`))),
+    pictures: await Promise.all([color, 'normal', 'rough'].map((what) => picture(`scan/${name}-${what}.webp`))),
   })
   /** 幾個模型接在一起：最前面每個模型一格，寫著它從第幾格開始（一格 16 位元組） */
   function upload(models: Awaited<ReturnType<typeof fetchScan>>[]) {
@@ -95,7 +95,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     const module = device.createShaderModule({ code: shapesCode + shader(puts) + traceCode })
     const names = scansIn(puts)
     const [models, voxels, show, ...rest] = await Promise.all([
-      Promise.all(names.map(fetchScan)),
+      Promise.all(names.map((name) => fetchScan(name, names.length > 2 ? 'color-small' : 'color'))),
       names.length ? device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'voxels' } }) : undefined,
       device.createRenderPipelineAsync({ layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'show', targets: [{ format }] } }),
       ...PASSES.map((entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } })),

@@ -1,12 +1,17 @@
-// 把 glTF 掃描模型轉成觀察台用的格式：public/scan/名稱.bin（頂點、三角形、加速用的分組）與三張貼圖
+// 把 glTF 掃描模型轉成觀察台用的格式：public/scan/名稱.bin（頂點、三角形、加速用的分組）與貼圖
 // 用法：node tools/scan.mjs <模型.gltf> <名稱> [選項]（需要 ffmpeg）
 //   --mesh=2      檔案裡有好幾個物件時，用第幾個（從 0 開始）
 //   --lay         直立的物件放倒，長邊朝左右，並轉到重心最低、真的放得穩的姿勢
+//   --parts=a,b,glass  物件由好幾種材質組成時，用材質名稱的關鍵字列出要哪幾個（最多四個），貼圖會拼成一張。
+//                 計算時不處理透明，所以 glass 會當成深色亮面，並去掉看不到的內壁
 //   --smooth=80   整平的程度；亮面、表面本來就光滑的用大一點，有稜線或皺紋的用小一點
 // 目前的模型都來自 polyhaven.com（CC0），用 2K 版本：
 //   apple  food_apple_01 --smooth=80
 //   lemon  lemon --lay --smooth=12
 //   banana bananas --mesh=2 --smooth=2
+//   pear   food_pears_asian_01 --mesh=2 --smooth=40
+//   jug    jug_01 --smooth=0
+//   bottle wine_bottles_01 --mesh=0 --parts=seal_cork,ftero_vinea_02,glass --smooth=0
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,9 +26,24 @@ const read = (n) => {
   const from = bin.byteOffset + (v.byteOffset ?? 0) + (a.byteOffset ?? 0)
   return new { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[a.componentType](bin.buffer.slice(from, from + a.count * size * (a.componentType === 5123 ? 2 : 4)))
 }
-const { attributes, indices, material } = gltf.meshes[Number(option.mesh ?? 0)].primitives[0]
-const P = [...read(attributes.POSITION)], N = [...read(attributes.NORMAL)], UV = [...read(attributes.TEXCOORD_0)]
-let I = [...read(indices)]
+const all = gltf.meshes[Number(option.mesh ?? 0)].primitives, keys = option.parts?.split(',')
+const parts = keys ? keys.map((key) => all.find((p) => gltf.materials[p.material].name.includes(key))) : [all[0]]
+const P = [], N = [], UV = [], isGlass = (cell) => keys?.[cell] === 'glass'
+let I = []
+parts.forEach(({ attributes, indices }, cell) => {
+  const start = P.length / 3, p = read(attributes.POSITION), n = read(attributes.NORMAL), uv = read(attributes.TEXCOORD_0), list = read(indices)
+  // 封口和酒標緊貼著瓶身，往外推一點點才不會互相穿插
+  P.push(...p.map((v, i) => v + (keys && !isGlass(cell) ? 2.5e-4 : 0) * n[i]))
+  N.push(...n)
+  // 拼成 2×2 的一張貼圖；玻璃那格是單一顏色，縮在中間就好
+  uv.forEach((v, i) => UV.push(!keys ? v : ((isGlass(cell) ? 0.4 + v * 0.2 : v) + (i % 2 ? cell >> 1 : cell & 1)) / 2))
+  const high = Math.max(...p.filter((_, i) => i % 3 === 1))
+  for (let t = 0; t < list.length; t += 3) {
+    const c = [0, 1, 2].map((k) => list[t + k]), sum = (v, k) => c.reduce((s, i) => s + v[i * 3 + k], 0) / 3, r = Math.hypot(sum(p, 0), sum(p, 2))
+    const inner = sum(n, 0) * sum(p, 0) + sum(n, 2) * sum(p, 2) < -0.1 * r || (sum(n, 1) > 0.5 && sum(p, 1) < high * 0.1)
+    if (!isGlass(cell) || !inner) I.push(...c.map((i) => start + i))
+  }
+})
 if ('lay' in option) {
   const turn = (v, a, x, y) => { const c = Math.cos(a), s = Math.sin(a); for (let i = 0; i < v.length; i += 3) [v[i + x], v[i + y]] = [c * v[i + x] - s * v[i + y], s * v[i + x] + c * v[i + y]] }
   for (const v of [P, N]) turn(v, -Math.PI / 2, 0, 1)
@@ -72,9 +92,9 @@ home.forEach((h, i) => { for (let k = 0; k < 3; k++) { P[i * 3 + k] = places[h][
 
 const count = P.length / 3
 
-// 放到原點：底部貼地、水平置中、最寬處半徑 1，和公式捏的物件同一個尺度
+// 放到原點：底部貼地、水平置中、最寬處半徑 1（太高的瓶子以高度為準），和公式捏的物件同一個尺度
 const low = [0, 1, 2].map((k) => Math.min(...P.filter((_, i) => i % 3 === k))), high = [0, 1, 2].map((k) => Math.max(...P.filter((_, i) => i % 3 === k)))
-const size = 2 / Math.max(high[0] - low[0], high[2] - low[2]), move = [(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2]
+const size = Math.min(2 / Math.max(high[0] - low[0], high[2] - low[2]), 3.9 / (high[1] - low[1])), move = [(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2]
 const sign = (v) => (v < 0 ? -1 : 1), xyz = [[], [], []], turned = [[], []]
 for (let i = 0; i < count; i++) {
   for (let k = 0; k < 3; k++) xyz[k].push(Math.round((P[i * 3 + k] - move[k]) * size * 8192))
@@ -111,18 +131,28 @@ function build(n, list, depth) {
 nodes.push(null); build(0, tris, 0)
 if (count > 65535 || nodes.length > 32768) throw new Error('模型太大：頂點要在 65535、三角形要在 16384 以內')
 // 同一種數值排在一起，壓縮後比較小。展開的程式在 src/scan.ts
-const parts = [new Uint32Array([count, order.length, nodes.length]), new Int16Array(xyz.flat()), new Int16Array(turned.flat()),
+const columns = [new Uint32Array([count, order.length, nodes.length]), new Int16Array(xyz.flat()), new Int16Array(turned.flat()),
   new Uint16Array([0, 1].flatMap((k) => Array.from({ length: count }, (_, i) => Math.min(1, Math.max(0, UV[i * 2 + k])) * 65535))),
   new Uint16Array([0, 1, 2].flatMap((k) => order.map((t) => I[t * 3 + k]))), new Uint16Array(nodes)]
-writeFileSync(`${OUT}/${name}.bin`, gzipSync(Buffer.concat(parts.map((a) => Buffer.from(a.buffer))), { level: 9 }))
+writeFileSync(`${OUT}/${name}.bin`, gzipSync(Buffer.concat(columns.map((a) => Buffer.from(a.buffer))), { level: 9 }))
 
-const m = gltf.materials[material], image = (t) => join(dir, gltf.images[gltf.textures[t.index].source].uri)
-const webp = (from, to, q, filter = 'null') => execFileSync(FF, ['-v', 'error', '-y', '-i', from, '-vf', filter, '-c:v', 'libwebp', '-quality', String(q), `${OUT}/${name}-${to}.webp`])
-webp(image(m.pbrMetallicRoughness.baseColorTexture), 'color', 82)
+// 每種貼圖：從材質裡取哪一張、玻璃那格用什麼顏色、輸出多大、最後怎麼處理
+function webp(to, pick, glass, size, quality, each, last) {
+  const cell = keys ? size / 2 : size, inputs = [], filters = []
+  for (let i = 0; i < (keys ? 4 : 1); i++) {
+    const texture = !isGlass(i) && parts[i] && pick(gltf.materials[parts[i].material])
+    inputs.push(...texture ? ['-i', join(dir, gltf.images[gltf.textures[texture.index].source].uri)] : ['-f', 'lavfi', '-i', `color=${glass}:s=${cell}x${cell}`])
+    filters.push(`[${i}]scale=${cell}:${cell}:flags=area,format=gbrp,setsar=1${texture ? each : ''}[c${i}]`)
+  }
+  filters.push(keys ? '[c0][c1][c2][c3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0[all]' : '[c0]null[all]', `[all]${last}[out]`)
+  execFileSync(FF, ['-v', 'error', '-y', ...inputs, '-filter_complex', filters.join(';'), '-map', '[out]', '-frames:v', '1', '-c:v', 'libwebp', '-quality', String(quality), `${OUT}/${name}-${to}.webp`])
+}
+// 顏色有兩種大小：單獨擺放用大的，好幾個物件的組合用小的。酒標去背的地方是黑色，換成玻璃的顏色
+for (const [to, size] of [['color', 2048], ['color-small', 1024]]) webp(to, (m) => m.pbrMetallicRoughness.baseColorTexture, '0x16221a', size, 82, keys ? ",lutrgb=r='max(val,22)':g='max(val,34)':b='max(val,26)'" : '', 'null')
 // 整平過的模型，凹凸貼圖要減掉模糊的版本，只留細節；沒整平的保留全部，例如香蕉的稜線
-webp(image(m.normalTexture), 'normal', 88, 'scale=1024:1024:flags=area,format=gbrp' + (smooth > 5 ? ",split[a][b];[b]gblur=sigma=10[c];[a][c]blend=all_mode=grainextract,lutrgb=r='128+(val-128)*0.7':g='128+(val-128)*0.7'" : ''))
-webp(image(m.pbrMetallicRoughness.metallicRoughnessTexture), 'rough', 75, 'scale=1024:1024:flags=area,format=gbrp,extractplanes=g')
+webp('normal', (m) => m.normalTexture, '0x8080ff', 1024, 88, '', smooth > 5 ? "split[a][b];[b]gblur=sigma=10[c];[a][c]blend=all_mode=grainextract,lutrgb=r='128+(val-128)*0.7':g='128+(val-128)*0.7'" : 'null')
+webp('rough', (m) => m.pbrMetallicRoughness.metallicRoughnessTexture, '0x1c1c1c', 1024, 75, '', 'extractplanes=g')
 
 const h = (high[1] - low[1]) * size, far = Math.max(...xyz[0].map((x, i) => Math.hypot(x / 8192, xyz[1][i] / 8192 - h / 2, xyz[2][i] / 8192)))
 console.log(name, { 三角形: tris.length, 樹深: deepest }, 'scenes.ts 要填：', { bound: +(far + 0.01).toFixed(3), lift: +(h / 2).toFixed(3) })
-for (const f of ['.bin', '-color.webp', '-normal.webp', '-rough.webp']) console.log(name + f, Math.round(statSync(`${OUT}/${name}${f}`).size / 1024), 'KB')
+for (const f of ['.bin', '-color.webp', '-color-small.webp', '-normal.webp', '-rough.webp']) console.log(name + f, Math.round(statSync(`${OUT}/${name}${f}`).size / 1024), 'KB')

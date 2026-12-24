@@ -1,5 +1,5 @@
 // 物件的形狀與材質。形狀用距離函式描述：回傳某一點離表面多遠（內部為負），底部放在 y = 0。
-// shape_名稱、paint_名稱 對應 scenes.ts 的 KINDS；每次只會編譯目前場景用到的那幾種。蘋果、檸檬、香蕉是掃描的模型，在 scan.wgsl。p 是位置，q 是（離中軸的距離, 高度）。
+// shape_名稱、paint_名稱 對應 scenes.ts 的 KINDS；每次只會編譯目前場景用到的那幾種。其他物件是掃描的模型，在 scan.wgsl。p 是位置，q 是（離中軸的距離, 高度）。
 
 const PI = 3.14159265;
 
@@ -11,14 +11,6 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 fn tube(q: vec2f, r: f32, y0: f32, y1: f32, e: f32) -> f32 {
   let v = vec2f(q.x - r, abs(q.y - 0.5 * (y0 + y1)) - 0.5 * (y1 - y0)) + e;
   return length(max(v, vec2f(0.0))) + min(max(v.x, v.y), 0.0) - e;
-}
-fn stick(p: vec3f, a: vec3f, b: vec3f, r: f32) -> f32 {
-  let t = clamp(dot(p - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
-  return length(p - mix(a, b, t)) - r * (0.8 + 0.5 * t);
-}
-fn ellipsoid(p: vec3f, r: vec3f) -> f32 {
-  let k = length(p / r);
-  return k * (k - 1.0) / max(length(p / (r * r)), 1e-4);
 }
 fn ring(p: vec3f, major: f32, minor: f32) -> f32 { return length(vec2f(length(p.xy) - major, p.z)) - minor; }
 
@@ -39,29 +31,11 @@ fn shape_cylinder(p: vec3f, q: vec2f) -> f32 {
 fn shape_cone(p: vec3f, q: vec2f) -> f32 {
   return max(dot(q - vec2f(0.0, 2.2), vec2f(0.918, 0.3964)), -q.y);
 }
-// 梨子
-fn shape_pear(p: vec3f, q: vec2f) -> f32 {
-  let v = vec3f(p.x - 0.05 * p.y * p.y, p.y, p.z);
-  let body = smin(length(v - vec3f(0.0, 0.62, 0.0)) - 0.62, length(v - vec3f(0.0, 1.34, 0.0)) - 0.3, 0.55);
-  return min(body * 0.85, stick(p, vec3f(0.14, 1.58, 0.0), vec3f(0.3, 1.98, 0.05), 0.03));
-}
 // 蛋
 fn shape_egg(p: vec3f, q: vec2f) -> f32 {
   let v = p - vec3f(0.0, 0.505, 0.0);
   let r = length(v.yz) * (1.0 + 0.2 * v.x);
   return (length(vec2f(v.x * 0.76, r)) - 0.5) * 0.85;
-}
-// 陶罐
-fn shape_jar(p: vec3f, q: vec2f) -> f32 {
-  var d = smin(ellipsoid(p - vec3f(0.0, 0.72, 0.0), vec3f(0.82, 0.8, 0.82)), tube(q, 0.36, 0.8, 1.78, 0.03), 0.3);
-  d = smin(d, length(q - vec2f(0.4, 1.76)) - 0.055, 0.08);
-  d = smin(d, ring((p - vec3f(0.56, 1.3, 0.0)) * vec3f(1.0, 0.85, 1.0), 0.32, 0.06), 0.08);
-  return max(max(d, -tube(q, 0.31, 0.9, 2.4, 0.1)), -p.y) * 0.85;
-}
-// 酒瓶
-fn shape_bottle(p: vec3f, q: vec2f) -> f32 {
-  let d = smin(tube(q, 0.42, 0.0, 1.75, 0.05), tube(q, 0.14, 1.0, 2.95, 0.02), 0.5);
-  return min(d, tube(q, 0.175, 2.74, 2.9, 0.02)) * 0.9;
 }
 // 馬克杯
 fn shape_mug(p: vec3f, q: vec2f) -> f32 {
@@ -92,30 +66,8 @@ fn paint_ball(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cube(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cylinder(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cone(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
-fn paint_pear(p: vec3f) -> Paint {
-  if (p.y > 1.66) { return Paint(vec3f(0.13, 0.08, 0.04), 0.0); }
-  let blush = smoothstep(0.35, 0.8, noise(p * 1.1 + 7.0));
-  let dots = smoothstep(0.8, 0.95, noise(p * 38.0));
-  return Paint(mix(mix(vec3f(0.48, 0.46, 0.08), vec3f(0.6, 0.3, 0.07), blush), vec3f(0.25, 0.16, 0.05), dots * 0.6), 0.42);
-}
 fn paint_egg(p: vec3f) -> Paint {
   return Paint(vec3f(0.68, 0.45, 0.32) * (0.94 + 0.12 * noise(p * 22.0)), 0.6);
-}
-fn paint_jar(p: vec3f) -> Paint {
-  let a = atan2(p.z, p.x);
-  let around = vec3f(cos(a), 0.0, sin(a));
-  let edge = p.y - 0.62 - 0.12 * noise(around * 2.5) - 0.05 * noise(around * 9.0);
-  if (edge < 0.0) { return Paint(vec3f(0.36, 0.17, 0.09) * (0.85 + 0.3 * noise(p * 14.0)), 0.0); }
-  return Paint(mix(vec3f(0.1, 0.2, 0.24), vec3f(0.2, 0.32, 0.33), noise(p * vec3f(3.0, 7.0, 3.0))), 0.22);
-}
-fn paint_bottle(p: vec3f) -> Paint {
-  let r = length(p.xz);
-  if (p.y > 0.45 && p.y < 1.3 && abs(atan2(p.x, p.z)) < 1.15 && r > 0.4) {
-    let line = step(0.62, p.y) * step(p.y, 0.66) + step(0.98, p.y) * step(p.y, 1.13) * step(abs(atan2(p.x, p.z)), 0.6);
-    return Paint(mix(vec3f(0.66, 0.6, 0.48), vec3f(0.25, 0.04, 0.03), min(line, 1.0)), 0.0);
-  }
-  if (p.y > 2.4) { return Paint(vec3f(0.2, 0.025, 0.03), 0.4); }
-  return Paint(vec3f(0.012, 0.032, 0.016), 0.14);
 }
 fn paint_mug(p: vec3f) -> Paint {
   let r = length(p.xz);

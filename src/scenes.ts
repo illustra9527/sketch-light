@@ -7,30 +7,30 @@ const KINDS = {
   cylinder: { scale: 1, bound: 1.27, lift: 1 },
   cone: { scale: 1.1, bound: 1.34, lift: 0.9 },
   apple: { scale: 1.1, bound: 1.05, lift: 0.874 },
-  pear: { scale: 1.3, bound: 1.1, lift: 1 },
+  pear: { scale: 0.95, bound: 1.69, lift: 1.59 },
   lemon: { scale: 1.2, bound: 1.05, lift: 0.72 },
   banana: { scale: 1.75, bound: 1.15, lift: 0.204 },
   egg: { scale: 1.55, bound: 0.75, lift: 0.5 },
-  jar: { scale: 1.3, bound: 1.2, lift: 0.95 },
-  bottle: { scale: 1, bound: 1.56, lift: 1.48 },
+  jug: { scale: 1.4, bound: 1.27, lift: 0.768 },
+  bottle: { scale: 0.76, bound: 2, lift: 1.95 },
   mug: { scale: 1.5, bound: 1.12, lift: 0.65 },
 }
 export type Kind = keyof typeof KINDS
 /** 這幾種是真實掃描的模型，資料在 public/scan/，由 tools/scan.mjs 產生 */
-const SCANS: Kind[] = ['apple', 'lemon', 'banana']
+const SCANS: Kind[] = ['apple', 'lemon', 'banana', 'pear', 'jug', 'bottle']
 /** 擺放：形狀、左右、前後、轉角（度）、大小 */
 export type Put = [kind: Kind, x: number, z: number, turn: number, scale: number]
 
 const one = (kind: Kind, turn = 0): Put[] => [[kind, 0, 0, turn, KINDS[kind].scale]]
 export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
   { title: '組合', items: {
-    靜物組: [['bottle', -1.05, -0.9, 20, 1.02], ['jar', 0.75, -0.75, -35, 0.98], ['apple', -0.35, 0.75, 40, 0.6], ['lemon', 1.55, 0.75, 35, 0.51], ['pear', -1.75, 0.45, 160, 0.72]],
-    水果組: [['apple', -1.35, -0.1, 0, 0.72], ['pear', 0.05, -0.55, 30, 0.88], ['lemon', 1.45, -0.6, -25, 0.59], ['banana', 0.85, 0.7, 285, 1.2], ['apple', -0.85, 1.25, 120, 0.62]],
+    靜物組: [['bottle', -1.05, -0.9, 20, 0.76], ['jug', 0.75, -0.75, 20, 1.1], ['apple', -0.35, 0.75, 40, 0.6], ['lemon', 1.55, 0.75, 35, 0.51], ['pear', -1.75, 0.45, 160, 0.5]],
+    水果組: [['apple', -1.35, -0.1, 0, 0.72], ['pear', 0.0, -0.5, 30, 0.62], ['pear', 0.95, -1.35, 200, 0.56], ['lemon', 1.45, -0.6, -25, 0.59], ['banana', 0.85, 0.7, 285, 1.2], ['apple', -0.85, 1.25, 120, 0.62]],
     石膏組: [['cylinder', -0.75, -0.9, 0, 1], ['cube', 0.95, -0.35, 32, 0.78], ['cone', -1.5, 0.75, 0, 0.62], ['ball', 0.05, 1.05, 0, 0.55]],
   } },
   { title: '石膏幾何', items: { 球: one('ball'), 立方體: one('cube', 32), 圓柱: one('cylinder'), 圓錐: one('cone') } },
   { title: '水果', items: { 蘋果: one('apple'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 285) } },
-  { title: '器物', items: { 蛋: one('egg', 25), 陶罐: one('jar', -30), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35) } },
+  { title: '器物', items: { 蛋: one('egg', 25), 水壺: one('jug', 20), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35) } },
 ]
 
 const kindsIn = (puts: Put[]) => [...new Set(puts.map(([kind]) => kind))]
