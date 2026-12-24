@@ -197,12 +197,29 @@ fn see(toward: vec3f, pick: bool) -> Sight {
 }
 
 fn look(p: vec3f) -> vec4f { return textureSampleLevel(grid, smoothly, (p - LOW) / (HIGH - LOW), 0.0); }
+/** 布在格子裡有厚度，但真的布只有薄薄一層。從那個厚度裡出發的光線（布的背面、緊貼著布的東西）改查三角形，走到外面為止。傳回走了多遠，撞到東西就是負的再減 1 */
+fn leaveSheet(o: vec3f, d: vec3f, far: f32) -> f32 {
+  for (var i = 0u; i < s.things; i++) {
+    if (!isSheet(scanned(s.thing[i].kind)) || gap(i, o) >= 0.01) { continue; }
+    let end = march(i, o, d, min(far, 0.4), false);
+    let stop = select(min(far, 0.4), end, end >= 0.0);
+    for (var t = 0.03; t < stop; t += 0.03) {
+      let p = o + d * t;
+      for (var k = 0u; k < s.things; k++) { if (k != i && gap(k, p) < 0.01) { return -1.0 - t; } }
+      if (end < 0.0 && gap(i, p) >= 0.01) { return t; }
+    }
+    return select(stop, -1.0 - end, end >= 0.0);
+  }
+  return 0.0;
+}
 fn marchGrid(o: vec3f, d: vec3f, far: f32) -> f32 {
+  let skip = leaveSheet(o, d, far);
+  if (skip < 0.0) { return -1.0 - skip; }
   let a = (LOW - o) / d;
   let b = (HIGH - o) / d;
   let near = min(a, b);
   let end = max(a, b);
-  var t = max(max(near.x, near.y), max(near.z, 0.0));
+  var t = max(max(near.x, near.y), max(near.z, skip));
   let stop = min(min(end.x, end.y), min(end.z, far));
   for (var n = 0; n < 48 && t < stop; n++) {
     let h = look(o + d * t).a;
@@ -233,7 +250,8 @@ fn seeRough(o: vec3f, d: vec3f) -> Spot {
     let p = o + d * thingT;
     let k = vec2f(1.0, -1.0);
     let w = 0.03;
-    let n = normalize(k.xyy * look(p + k.xyy * w).a + k.yyx * look(p + k.yyx * w).a + k.yxy * look(p + k.yxy * w).a + k.xxx * look(p + k.xxx * w).a);
+    var n = normalize(k.xyy * look(p + k.xyy * w).a + k.yyx * look(p + k.yyx * w).a + k.yxy * look(p + k.yxy * w).a + k.xxx * look(p + k.xxx * w).a);
+    if (HAS_SHEET && dot(n, d) > 0.0) { n = -n; }      // 從背面打到布
     return Spot(lift(p, n), n, Paint(look(p).rgb, 0.0), true);
   }
   if (id < 0) { return Spot(o, d, Paint(d, 0.0), false); }

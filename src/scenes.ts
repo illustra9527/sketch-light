@@ -53,6 +53,7 @@ export const scansIn = (puts: Put[]) => kindsIn(puts).filter((k) => SCANS.includ
 /** 沒用到掃描模型的場景用空殼代替，不必編譯和綁定那些資料 */
 const NO_SCAN = `struct Skin { n: vec3f, g: vec3f, m: Paint }
 fn scanHit(slot: i32, o: vec3f, d: vec3f, far: f32, any: bool) -> f32 { return -1.0; }
+const HAS_SHEET = false;
 fn isSheet(slot: i32) -> bool { return false; }
 fn scanSkin(pixel: f32) -> Skin { return Skin(vec3f(0.0), vec3f(0.0), Paint(vec3f(0.0), 0.0)); }
 `
@@ -83,7 +84,7 @@ export function shader(puts: Put[]) {
 fn cup(kind: u32, q: vec2f) -> vec3f { ${pick((k) => clear(k) ? `cup_${k}(q)` : 'vec3f(0.0)')} }
 fn liquid(kind: u32) -> vec3f { ${pick((k) => clear(k) ? `liquid_${k}` : 'vec3f(0.0)')} }
 `
-  const sheet = `fn isSheet(slot: i32) -> bool { return slot == ${slot('cloth')} && slot >= 0; }\n`
+  const sheet = `const HAS_SHEET = ${scans.includes('cloth')};\nfn isSheet(slot: i32) -> bool { return slot == ${slot('cloth')} && slot >= 0; }\n`
   return `${scans.length ? scanCode + sheet : NO_SCAN}${hasGlass(puts) ? glassCode + cups : NO_GLASS}
 /** 掃描模型的 slot，不是掃描的回傳 -1 */
 fn scanned(kind: u32) -> i32 { ${pick((k) => String(slot(k)))} }
