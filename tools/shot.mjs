@@ -126,6 +126,24 @@ const flat = { 把手中間: await tone(pc, 0.344, 0.5), 壺身: await tone(pc, 
 await pc.locator('#view').screenshot({ path: `${OUT}/剪影.png` })
 const alone = await pc.evaluate(() => document.querySelector('[name=tones]:checked').value === 'off' && document.querySelector('#tags').hidden)
 console.log('剪影', flat, flat['把手中間'] < 40 && flat['桌面影子'] < 40 && flat['壺身'] > 215 && alone ? '通過' : '不通過')
+// 比例線：外框要貼著剪影的邊緣，差不到一格（4 個像素）
+await pick(pc, '比例')
+const frame = await pc.evaluate(() => { const b = document.querySelector('#guides .bold').getBBox(); document.querySelector('#guides').style.opacity = 0; return [b.x, b.y, b.x + b.width, b.y + b.height] })
+const bare = await pc.locator('#view').screenshot()
+const edges = await pc.evaluate(async (src) => {
+  document.querySelector('#guides').style.opacity = 1
+  const i = new Image(); i.src = src; await i.decode()
+  const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0)
+  const d = c.getImageData(0, 0, i.width, i.height).data, k = i.width / document.querySelector('#view').clientWidth, e = [Infinity, Infinity, 0, 0]
+  for (let y = 0; y < i.height; y++) for (let x = 0; x < i.width; x++) if (d[(y * i.width + x) * 4] > 128) { e[0] = Math.min(e[0], x); e[1] = Math.min(e[1], y); e[2] = Math.max(e[2], x + 1); e[3] = Math.max(e[3], y + 1) }
+  return e.map((v) => v / k)
+}, 'data:image/png;base64,' + bare.toString('base64'))
+const gap = Math.max(...frame.map((v, i) => Math.abs(v - edges[i])))
+console.log('比例線', await pc.locator('#guides text').textContent(), `外框最多差 ${gap.toFixed(1)} px`, gap < 4 ? '通過' : '不通過')
+await pc.locator('main').screenshot({ path: `${OUT}/比例線.png` })
+await pick(pc, '格子')
+await pc.locator('main').screenshot({ path: `${OUT}/格線.png` })
+await pick(pc, '不加線')
 await pick(pc, '不分')
 
 await pick(pc, '靜物組')

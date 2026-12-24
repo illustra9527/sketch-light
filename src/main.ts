@@ -1,6 +1,7 @@
 import './style.css'
 import './draw'
 import { createTracer, type Scene } from './tracer'
+import { drawGuides, type Box } from './guides'
 import { GROUPS } from './scenes'
 import { findSpots, FIVE, pickCell, TONES, type Spots, type Tones } from './tones'
 
@@ -35,6 +36,7 @@ function update() {
   lamp.style.left = `${50 + at.x * 50}%`
   lamp.style.top = `${50 + at.y * 50}%`
   setTones()
+  guides()
   wake()
 }
 
@@ -53,7 +55,7 @@ function setTones() {
   tags.hidden = mode !== 'show'
   quiz.hidden = mode !== 'quiz'
   ring.hidden = true
-  scene.tones = { off: 0, show: 2, quiz: 1 }[mode]!
+  scene.tones = { off: picked('guide') === 'box' ? 1 : 0, show: 2, quiz: 1 }[mode]!      // 比例線的外框也要用分區的結果
   cell = -1
   if (mode === 'show' && map) label(map)
   if (mode === 'quiz') { ask.textContent = '出題中'; reveal(false); wait() }
@@ -100,9 +102,26 @@ next.addEventListener('click', () => {
 })
 function sorted(t: Tones) {
   map = t
+  guides()
   if (mode === 'quiz' && cell < 0) wait()
   if (mode === 'show') label(t)
 }
+/** 整組物件的外框，不含桌面和背景布 */
+function extent({ thing, width }: Tones): Box | undefined {
+  let l = Infinity, t = Infinity, r = 0, b = 0
+  for (let i = 0; i < thing.length; i++) {
+    if (thing[i] >= 6) continue
+    const x = i % width, y = Math.floor(i / width)
+    if (x < l) l = x
+    if (x >= r) r = x + 1
+    if (y < t) t = y
+    b = y + 1
+  }
+  return r ? [l, t, r, b].map((v) => v * scale()) as Box : undefined
+}
+const guides = () => drawGuides(picked('guide'), canvas.clientWidth, canvas.clientHeight, map && extent(map))
+new ResizeObserver(guides).observe(canvas)
+
 /** 名字放在物件的外側，左半邊的往左、右半邊的往右 */
 function label(t: Tones) {
   spots = findSpots(t, spots)
