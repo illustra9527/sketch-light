@@ -1,0 +1,490 @@
+// 光影計算。物件的形狀和材質在 shapes.wgsl；shape()、paint() 由 tracer.ts 依目前場景產生。
+//
+// 分成兩段，拖動時才會順：
+//   快速：物件輪廓只算一次存起來（prime），移動燈時每個像素只查一次影子（quick），
+//         反光用 1/16 的像素計算再放大（bounce），最後去雜點顯示。
+//   精確：停手後在背後做路徑追蹤（refine），光線在物件之間實際彈跳，多次平均，乾淨後淡入取代。
+// 反光、柔和的影子邊緣、接觸陰影都來自光線彈跳，沒有另外加假的光。
+
+struct Thing {
+  at: vec3f, scale: f32,
+  turn: vec2f,          // 水平旋轉角的 cos、sin
+  bound: f32,           // 包住物件的球：半徑與中心高度，光線沒碰到就不用細算
+  lift: f32,
+  kind: u32,
+}
+struct Scene {
+  light: vec3f,         // 燈的中心
+  lightSize: f32,       // 燈的半徑：越大，影子邊緣越柔
+  size: vec2u,          // 畫面像素
+  start: u32,           // 精確計算已經累積幾次
+  count: u32,           // 這一輪要再算幾次
+  beam: vec2f,          // 照射範圍外緣、內緣角度的 cos
+  near: f32,            // 亮度校正的基準距離
+  plaster: u32,         // 1 = 全部改成石膏白
+  table: u32,           // 0 木桌、1 白、2 灰、3 黑
+  things: u32,
+  thing: array<Thing, 6>,
+}
+@group(0) @binding(0) var<uniform> s: Scene;
+@group(0) @binding(1) var<storage, read_write> sum: array<vec4f>;    // 精確結果：rgb 亮度總和、a 次數
+// 整組物件烘焙成的 3D 格子：rgb 顏色、a 到表面的距離。
+// 直接看到的輪廓和影子用精確形狀算；彈跳只影響反光，查格子就夠，速度快好幾倍
+@group(0) @binding(2) var grid: texture_3d<f32>;
+@group(0) @binding(3) var smoothly: sampler;
+@group(0) @binding(4) var bakeTo: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(5) var<storage, read_write> seen: array<vec4u>;   // 每個像素看到的：距離、法線、顏色與粗糙度、影子
+@group(0) @binding(6) var<storage, read_write> soft: array<vec4f>;   // 低解析度的反光
+
+const TARGET = vec3f(0.0, 1.0, 0.0);  // 燈對準的位置
+const WALL_Z = -5.0;                  // 背景布，皺摺往前凸出最多 FOLD
+const FOLD = 0.5;
+const ROOM = 0.05;                    // 房間本身微弱的光，避免暗部全黑
+const BOUNCES = 4;
+const TABLE = 100;
+const WALL = 101;
+const TABLE_FAR = 102;   // 反光用的桌面：只取平均顏色，不算木紋
+
+// 鏡頭離得遠、視角窄，接近肉眼看靜物的比例，物件邊緣不會被拉歪
+const EYE = vec3f(0.0, 3.6, 12.0);
+const LOOK = vec3f(0.0, 1.05, 0.0);
+
+const LOW = vec3f(-2.6, 0.0, -2.6);  // 3D 格子涵蓋的範圍
+const HIGH = vec3f(2.6, 3.3, 2.6);
+const CELL = 4u;                      // 反光一格涵蓋的像素邊長
+
+fn toLocal(i: u32, p: vec3f) -> vec3f {
+  let q = (p - s.thing[i].at) / s.thing[i].scale;
+  let r = s.thing[i].turn;
+  return vec3f(r.x * q.x - r.y * q.z, q.y, r.y * q.x + r.x * q.z);
+}
+fn gap(i: u32, p: vec3f) -> f32 {
+  let v = toLocal(i, p);
+  return shape(s.thing[i].kind, v, vec2f(length(v.xz), v.y)) * s.thing[i].scale;
+}
+
+fn march(i: u32, o: vec3f, d: vec3f, far: f32) -> f32 {
+  let c = o - s.thing[i].at - vec3f(0.0, s.thing[i].lift, 0.0);
+  let b = dot(c, d);
+  let k = b * b - dot(c, c) + s.thing[i].bound * s.thing[i].bound;
+  if (k < 0.0) { return -1.0; }
+  let end = min(sqrt(k) - b, far);
+  var t = max(-b - sqrt(k), 0.0);
+  for (var n = 0; n < 80 && t < end; n++) {
+    let h = gap(i, o + d * t);
+    if (h < 5e-4) { return t; }
+    t += h;
+  }
+  return -1.0;
+}
+
+fn folds(x: f32, y: f32) -> f32 {
+  let u = x + 0.16 * y * sin(x * 0.5 + 1.0);
+  let f = 0.5 + 0.5 * sin(1.9 * u + 1.2 * sin(0.8 * u + 0.4));
+  return FOLD * (0.85 * f * f + 0.15 * (0.5 + 0.5 * sin(5.0 * u + 0.5 * y)));
+}
+fn cloth(o: vec3f, d: vec3f) -> f32 {
+  let front = WALL_Z + FOLD;
+  if (o.z > front && d.z >= 0.0) { return -1.0; }
+  var t = select(0.0, (front - o.z) / d.z, o.z > front);
+  for (var n = 0; n < 32; n++) {
+    let p = o + d * t;
+    if (p.z > front + 1e-3 || p.y < 0.0) { return -1.0; }
+    let h = p.z - WALL_Z - folds(p.x, p.y);
+    if (h < 1e-3) { return t; }
+    t += h * 0.7;
+  }
+  return select(-1.0, t, d.z < 0.0);
+}
+
+struct Hit { t: f32, id: i32 }
+fn hit(o: vec3f, d: vec3f) -> Hit {
+  var h = Hit(1e9, -1);
+  let floorT = -o.y / d.y;
+  if (floorT > 0.0 && o.z + d.z * floorT > WALL_Z) { h = Hit(floorT, TABLE); }
+  for (var i = 0u; i < s.things; i++) {
+    let t = march(i, o, d, h.t);
+    if (t >= 0.0) { h = Hit(t, i32(i)); }
+  }
+  if (h.id < 0 || h.id == TABLE) {
+    let t = cloth(o, d);
+    if (t >= 0.0 && t < h.t) { h = Hit(t, WALL); }
+  }
+  return h;
+}
+fn blocked(o: vec3f, d: vec3f, far: f32) -> bool {
+  for (var i = 0u; i < s.things; i++) { if (march(i, o, d, far) >= 0.0) { return true; } }
+  return o.z < WALL_Z + FOLD && cloth(o, d) >= 0.0;
+}
+
+fn normalAt(id: i32, p: vec3f) -> vec3f {
+  if (id == TABLE) { return vec3f(0.0, 1.0, 0.0); }
+  let e = 0.01;
+  if (id == WALL) {
+    let f = folds(p.x, p.y);
+    return normalize(vec3f(f - folds(p.x + e, p.y), f - folds(p.x, p.y + e), e));
+  }
+  let k = vec2f(1.0, -1.0);
+  let w = 0.0015;
+  let i = u32(id);
+  return normalize(k.xyy * gap(i, p + k.xyy * w) + k.yyx * gap(i, p + k.yyx * w) + k.yxy * gap(i, p + k.yxy * w) + k.xxx * gap(i, p + k.xxx * w));
+}
+
+fn surface(id: i32, p: vec3f) -> Paint {
+  var m: Paint;
+  if (id == TABLE) { m = tablePaint(s.table, p); }
+  else if (id == TABLE_FAR) {
+    if (s.table == 0u) { m = Paint(vec3f(0.22, 0.12, 0.058), 0.0); } else { m = tablePaint(s.table, p); }
+  }
+  else if (id == WALL) { m = Paint(vec3f(0.27, 0.33, 0.36), 0.0); }
+  else {
+    m = paint(s.thing[id].kind, toLocal(u32(id), p));
+    if (s.plaster == 1u) { return Paint(vec3f(0.8), 0.0); }
+  }
+  if (s.plaster == 1u) { m.color = vec3f(dot(m.color, vec3f(0.2126, 0.7152, 0.0722))); }
+  return m;
+}
+
+fn look(p: vec3f) -> vec4f { return textureSampleLevel(grid, smoothly, (p - LOW) / (HIGH - LOW), 0.0); }
+fn marchGrid(o: vec3f, d: vec3f, far: f32) -> f32 {
+  let a = (LOW - o) / d;
+  let b = (HIGH - o) / d;
+  let near = min(a, b);
+  let end = max(a, b);
+  var t = max(max(near.x, near.y), max(near.z, 0.0));
+  let stop = min(min(end.x, end.y), min(end.z, far));
+  for (var n = 0; n < 48 && t < stop; n++) {
+    let h = look(o + d * t).a;
+    if (h < 0.01) { return t; }
+    t += h;
+  }
+  return -1.0;
+}
+
+/** 照到的那一點：位置、法線、材質 */
+struct Spot { p: vec3f, n: vec3f, m: Paint, found: bool }
+/** 離開表面一點點再出發，才不會撞到自己；但不能穿到桌面底下，否則接觸處會漏光 */
+fn lift(p: vec3f, n: vec3f) -> vec3f {
+  let o = p + n * 0.026;
+  return vec3f(o.x, max(o.y, 1e-3), o.z);
+}
+fn seeRough(o: vec3f, d: vec3f) -> Spot {
+  var t = 1e9;
+  var id = -1;
+  let floorT = -o.y / d.y;
+  if (floorT > 0.0) { t = floorT; id = TABLE; }
+  if (d.z < 0.0) {
+    let wallT = max((WALL_Z + 0.4 * FOLD - o.z) / d.z, 0.05);
+    if (wallT < t) { t = wallT; id = WALL; }
+  }
+  let thingT = marchGrid(o, d, t);
+  if (thingT >= 0.0) {
+    let p = o + d * thingT;
+    let k = vec2f(1.0, -1.0);
+    let w = 0.03;
+    let n = normalize(k.xyy * look(p + k.xyy * w).a + k.yyx * look(p + k.yyx * w).a + k.yxy * look(p + k.yxy * w).a + k.xxx * look(p + k.xxx * w).a);
+    return Spot(lift(p, n), n, Paint(look(p).rgb, 0.0), true);
+  }
+  if (id < 0) { return Spot(o, d, Paint(d, 0.0), false); }
+  let p = o + d * t;
+  let n = normalAt(id, p);
+  var m = surface(select(id, TABLE_FAR, id == TABLE), p);
+  return Spot(p + n * 0.01, n, m, true);
+}
+
+fn basis(n: vec3f) -> mat3x3f {
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9);
+  let x = normalize(cross(up, n));
+  return mat3x3f(x, cross(n, x), n);
+}
+fn disc(r: vec2f) -> vec2f {
+  let a = 2.0 * PI * r.y;
+  return sqrt(r.x) * vec2f(cos(a), sin(a));
+}
+
+var<private> seed: u32;
+fn random() -> u32 {
+  seed = seed * 747796405u + 2891336453u;
+  let w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn unit(v: vec2u) -> vec2f { return vec2f(v >> vec2u(8u)) / 16777216.0; }
+
+fn chance() -> f32 { return f32(random() >> 8u) / 16777216.0; }
+
+// 前三組亂數改用分布平均的數列（6 維 R 數列，乘上 2^32），雜點消失得比純亂數快
+const STEP = array(vec2u(3859688306u, 3468523226u), vec2u(3117001274u, 2801104767u), vec2u(2517223199u, 2262111973u));
+
+/** 像素對應的視線方向 */
+fn sight(pixel: vec2f) -> vec3f {
+  let p = (pixel - 0.5 * vec2f(s.size)) / f32(s.size.y);
+  // 直式畫面以寬度為準，物件才不會超出手機螢幕
+  let zoom = 0.4 * max(1.0, 1.05 * f32(s.size.y) / f32(s.size.x));
+  let f = normalize(LOOK - EYE);
+  let right = normalize(cross(f, vec3f(0.0, 1.0, 0.0)));
+  return normalize(f + zoom * (p.x * right - p.y * cross(right, f)));
+}
+
+// 原色模式用偏暖的燈、偏冷的環境；石膏模式一律中性，只看明暗
+fn warm() -> vec3f { return select(vec3f(1.06, 0.98, 0.84), vec3f(1.0), s.plaster == 1u); }
+fn cool() -> vec3f { return select(vec3f(0.85, 1.0, 1.25), vec3f(1.0), s.plaster == 1u) * ROOM; }
+
+// 燈是一片朝向物件的圓盤；q 是圓盤上的位置（-1～1）
+fn lampPoint(q: vec2f) -> vec3f {
+  let b = basis(normalize(TARGET - s.light));
+  return s.light + (b[0] * q.x + b[1] * q.y) * s.lightSize;
+}
+/** 燈上某一點照到 p 的亮度，還沒考慮遮擋。亮度依距離校正，所以移動燈不會過曝 */
+fn shed(p: vec3f, n: vec3f, bulb: vec3f) -> f32 {
+  let to = bulb - p;
+  let l = normalize(to);
+  let out = -dot(normalize(TARGET - s.light), l);
+  return max(dot(n, l), 0.0) * max(out, 0.0) * smoothstep(s.beam.x, s.beam.y, out) * s.near * s.near / dot(to, to);
+}
+fn fresnel(m: Paint, nv: f32) -> f32 { return select(0.0, 0.04 + 0.96 * pow(1.0 - nv, 5.0) * (1.0 - m.rough), m.rough > 0.0); }
+/** 光澤的亮點 */
+fn gloss(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
+  let a2 = pow(rough, 4.0);
+  let nh = max(dot(n, normalize(l + v)), 0.0);
+  let k = nh * nh * (a2 - 1.0) + 1.0;
+  let g = rough * rough * 0.5;
+  return a2 / (k * k) / (4.0 * (max(dot(n, l), 0.0) * (1.0 - g) + g) * (max(dot(n, v), 0.02) * (1.0 - g) + g));
+}
+fn scatter(n: vec3f, r: vec2f) -> vec3f {
+  let e = disc(r);
+  return normalize(basis(n) * vec3f(e, sqrt(max(0.0, 1.0 - dot(e, e)))));
+}
+
+/** 從 o 往 d 看過去，經過彈跳後收到多少光 */
+fn gather(start: vec3f, toward: vec3f) -> vec3f {
+  var o = start;
+  var d = toward;
+  var light = vec3f(0.0);
+  var keep = vec3f(1.0);
+  for (var b = 1; b < BOUNCES; b++) {
+    let spot = seeRough(o, d);
+    if (!spot.found) { light += keep * cool(); break; }
+    o = spot.p;
+    keep *= spot.m.color;
+    let lamp = lampPoint(disc(unit(vec2u(random(), random()))));
+    let e = shed(o, spot.n, lamp);
+    if (e > 0.0 && marchGrid(o, normalize(lamp - o), distance(lamp, o)) < 0.0) { light += keep * warm() * e; }
+    // 已經很暗的光線隨機提早結束，留下的按機率補回亮度，平均結果不變
+    let stay = clamp(1.6 * max(keep.x, max(keep.y, keep.z)), 0.1, 1.0);
+    if (chance() > stay) { break; }
+    keep /= stay;
+    d = scatter(spot.n, unit(vec2u(random(), random())));
+  }
+  return light;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn bake(@builtin(global_invocation_id) id: vec3u) {
+  let p = LOW + (vec3f(id) + 0.5) / vec3f(textureDimensions(bakeTo)) * (HIGH - LOW);
+  var near = 1e9;
+  var which = 0;
+  for (var i = 0u; i < s.things; i++) {
+    let g = gap(i, p);
+    if (g < near) { near = g; which = i32(i); }
+  }
+  textureStore(bakeTo, id, vec4f(surface(which, p).color, near));
+}
+
+// ---------- 快速 ----------
+
+fn packNormal(n: vec3f) -> u32 {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  return pack2x16snorm(select(p, (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0)), n.z < 0.0));
+}
+fn unpackNormal(v: u32) -> vec3f {
+  let p = unpack2x16snorm(v);
+  var n = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
+  if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z); }
+  return normalize(n);
+}
+
+@compute @workgroup_size(8, 8)
+fn prime(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= s.size)) { return; }
+  let d = sight(vec2f(id.xy) + 0.5);
+  let h = hit(EYE, d);
+  var v = vec4u(bitcast<u32>(-1.0), 0u, 0u, 0u);
+  if (h.id >= 0) {
+    let p = EYE + d * h.t;
+    let m = surface(h.id, p);
+    v = vec4u(bitcast<u32>(h.t), packNormal(normalAt(h.id, p)), pack4x8unorm(vec4f(sqrt(m.color), m.rough)), 0u);
+  }
+  seen[id.y * s.size.x + id.x] = v;
+}
+
+// 相鄰 4×4 個像素各查燈上不同的一點，顯示時再平均，等於每個像素查了 16 點，而且沒有雜點
+@compute @workgroup_size(8, 8)
+fn quick(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= s.size)) { return; }
+  let at = id.y * s.size.x + id.x;
+  let t = bitcast<f32>(seen[at].x);
+  if (t < 0.0) { return; }
+  let n = unpackNormal(seen[at].y);
+  let p = EYE + sight(vec2f(id.xy) + 0.5) * t + n * 3e-3;
+  let k = f32(((id.x & 3u) * 5u + (id.y & 3u) * 4u) % 16u);
+  let lamp = lampPoint(sqrt((k + 0.5) / 16.0) * vec2f(cos(k * 2.39996), sin(k * 2.39996)));
+  var shade = 2u;                       // 0 被擋住、1 照得到、2 背對燈，不列入平均
+  if (shed(p, n, lamp) > 0.0) { shade = select(1u, 0u, blocked(p, normalize(lamp - p), distance(lamp, p))); }
+  seen[at].w = shade;
+}
+
+fn softSize() -> vec2u { return (s.size + CELL - 1u) / CELL; }
+fn softPixel(c: vec2u) -> vec2u { return min(c * CELL + CELL / 2u, s.size - 1u); }
+
+@compute @workgroup_size(8, 8)
+fn bounce(@builtin(global_invocation_id) id: vec3u) {
+  let size = softSize();
+  if (any(id.xy >= size)) { return; }
+  let pixel = softPixel(id.xy);
+  let v = seen[pixel.y * s.size.x + pixel.x];
+  let t = bitcast<f32>(v.x);
+  var light = vec3f(0.0);
+  if (t >= 0.0) {
+    let n = unpackNormal(v.y);
+    let p = lift(EYE + sight(vec2f(pixel) + 0.5) * t, n);
+    seed = (id.y * size.x + id.x) * 9781u + 1u;    // 每次用同一組亂數，移動燈時不會閃爍
+    let offset = vec2u(random(), random());
+    for (var i = 0u; i < 12u; i++) { light += gather(p, scatter(n, unit(offset + i * STEP[0]))) / 12.0; }
+  }
+  soft[id.y * size.x + id.x] = vec4f(light, t);
+}
+
+// ---------- 精確 ----------
+
+fn trace(pixel: vec2f, i: u32, offset: array<vec2u, 3>) -> vec3f {
+  let d = sight(pixel + unit(offset[0] + i * STEP[0]));
+  let h = hit(EYE, d);
+  if (h.id < 0) { return cool(); }
+  let at = EYE + d * h.t;
+  let n = normalAt(h.id, at);
+  let m = surface(h.id, at);
+  let o = at + n * 2e-3;
+  let shine = fresnel(m, max(-dot(n, d), 0.02));
+
+  var light = vec3f(0.0);
+  let lamp = lampPoint(disc(unit(offset[1] + i * STEP[1])));
+  let l = normalize(lamp - o);
+  let e = shed(o, n, lamp);
+  if (e > 0.0 && !blocked(o, l, distance(lamp, o))) {
+    var glow = m.color * (1.0 - shine);
+    if (m.rough > 0.0) { glow += min(shine * gloss(n, -d, l, m.rough), 20.0); }
+    light = warm() * glow * e;
+  }
+
+  let r = unit(offset[2] + i * STEP[2]);
+  let next = lift(at, n);
+  if (chance() < shine) {
+    let a2 = pow(m.rough, 4.0);
+    let c = sqrt((1.0 - r.x) / (1.0 + (a2 - 1.0) * r.x));
+    let sine = sqrt(1.0 - c * c);
+    let mirrored = reflect(d, basis(n) * vec3f(sine * cos(2.0 * PI * r.y), sine * sin(2.0 * PI * r.y), c));
+    if (dot(mirrored, n) > 0.0) { light += gather(next, mirrored); }
+  } else {
+    light += m.color * gather(next, scatter(n, r));
+  }
+  return light;
+}
+
+@compute @workgroup_size(8, 8)
+fn refine(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= s.size)) { return; }
+  let at = id.y * s.size.x + id.x;
+  seed = at * 9781u + 1u;
+  var offset: array<vec2u, 3>;
+  for (var k = 0; k < 3; k++) { offset[k] = vec2u(random(), random()); }
+  seed ^= (s.start + 1u) * 26699u;
+
+  var total = vec3f(0.0);
+  for (var i = 0u; i < s.count; i++) { total += trace(vec2f(id.xy), s.start + i, offset); }
+  let before = select(sum[at], vec4f(0.0), s.start == 0u);
+  sum[at] = before + vec4f(total, f32(s.count));
+}
+
+// ---------- 顯示 ----------
+
+@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+/** 把影子和反光的鄰近像素平均；只取同一個面上的，物件邊緣才不會糊掉 */
+fn preview(pixel: vec2u) -> vec3f {
+  let v = seen[pixel.y * s.size.x + pixel.x];
+  let t = bitcast<f32>(v.x);
+  if (t < 0.0) { return cool(); }
+  let n = unpackNormal(v.y);
+  let d = sight(vec2f(pixel) + 0.5);
+  let p = EYE + d * t;
+  let c = unpack4x8unorm(v.z);
+  let m = Paint(c.rgb * c.rgb, c.a);
+  let last = vec2i(s.size) - 1;
+
+  var open = 0.0;
+  var all = 0.0;
+  // 三角形權重剛好讓 16 個取樣點各佔一樣的份量
+  for (var y = -3; y <= 3; y++) {
+    for (var x = -3; x <= 3; x++) {
+      let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y), vec2i(0), last));
+      let w = seen[q.y * s.size.x + q.x];
+      if (w.w == 2u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.8) { continue; }
+      let share = f32((4 - abs(x)) * (4 - abs(y))) / 256.0;
+      open += share * f32(w.w);
+      all += share;
+    }
+  }
+  open /= max(all, 0.25);
+
+  let size = vec2i(softSize());
+  let home = vec2f(pixel) / f32(CELL) - 0.5;
+  var back = vec3f(0.0);
+  var weight = 0.0;
+  for (var y = -2; y <= 3; y++) {
+    for (var x = -2; x <= 3; x++) {
+      let cell = vec2i(floor(home)) + vec2i(x, y);
+      if (any(cell < vec2i(0)) || any(cell >= size)) { continue; }
+      let near = softPixel(vec2u(cell));
+      let g = seen[near.y * s.size.x + near.x];
+      let far = bitcast<f32>(g.x);
+      let away = vec2f(cell) - home;
+      let q = EYE + sight(vec2f(near) + 0.5) * far;
+      let w = exp(-dot(away, away) * 0.22) * (pow(max(dot(unpackNormal(g.y), n), 0.0), 6.0) * exp(-12.0 * abs(dot(q - p, n))) + 1e-4);
+      back += soft[cell.y * size.x + cell.x].rgb * w;
+      weight += w;
+    }
+  }
+  back /= max(weight, 1e-6);
+
+  var e = 0.0;
+  for (var k = 0.0; k < 4.0; k += 1.0) { e += 0.25 * shed(p, n, lampPoint(0.7 * vec2f(cos(k * 1.5708 + 0.4), sin(k * 1.5708 + 0.4)))); }
+  let shine = fresnel(m, max(-dot(n, d), 0.02));
+  var glow = m.color * (1.0 - shine);
+  if (m.rough > 0.0) {
+    // 燈越大，亮點越大也越柔
+    let a = m.rough * m.rough;
+    let wide = min(a + 0.35 * s.lightSize / distance(s.light, p), 1.0);
+    glow += min(shine * gloss(n, -d, normalize(s.light - p), sqrt(wide)), 20.0);
+  }
+  return warm() * glow * e * open + back * (m.color * (1.0 - shine) + shine);
+}
+
+@fragment fn show(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let pixel = vec2u(at.xy);
+  let done = f32(s.start + s.count);
+  let sure = smoothstep(6.0, 60.0, done);          // 精確結果夠乾淨了才淡入
+  var x = vec3f(0.0);
+  if (sure > 0.0) {
+    let v = sum[pixel.y * s.size.x + pixel.x];
+    x = v.rgb / v.a;
+  }
+  if (sure < 1.0) { x = mix(preview(pixel), x, sure); }
+  // 只壓縮快要過曝的部分，其餘亮度不動，明暗關係才可信
+  x = select(x, 0.8 + 0.2 * (1.0 - exp((0.8 - x) / 0.2)), x > vec3f(0.8));
+  x = select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, 12.92 * x, x < vec3f(0.0031308));
+  // 加上不到一階的雜訊，平滑的牆面才不會出現一圈一圈的色階
+  let dither = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
+  return vec4f(x + dither / 255.0, 1.0);
+}

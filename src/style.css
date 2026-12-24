@@ -1,0 +1,89 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, 'PingFang TC', 'Noto Sans TC', sans-serif; color: #e4e4e4; background: #2b2b2b }
+* { box-sizing: border-box }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 1fr 292px; overflow: hidden }
+main { position: relative; min-width: 0; min-height: 0 }
+#view { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab }
+#view:active { cursor: grabbing }
+#message { position: absolute; inset: 0; margin: auto; width: min(26em, 86%); height: fit-content; padding: 20px; background: #1d1d1d; border-radius: 8px }
+
+#curtain { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: #262626; opacity: 0; visibility: hidden; transition: opacity .35s, visibility .35s; pointer-events: none }
+#curtain.on { opacity: 1; visibility: visible; transition-duration: .12s }
+#curtain p { margin: 0; color: #c8c8c8 }
+#curtain svg { width: 132px; fill: none; stroke: #e4e4e4; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round }
+/* 分開寫：沒有名稱的 animation 縮寫，建置時會被壓縮成 animation: none */
+#curtain :is([class], .ground) { animation-duration: .9s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-play-state: paused }
+#curtain.on :is(g, .ground) { animation-play-state: running }
+#curtain .walker { animation-name: bob; animation-duration: .45s }
+#curtain .leg { animation-name: thigh }
+#curtain .shin { animation-name: shin }
+#curtain .arm { animation-name: swing }
+#curtain .fore { animation-name: fore }
+#curtain .far { stroke: #8c8c8c }
+#curtain .leg.far, #curtain .far .shin, #curtain .arm:not(.far), #curtain .arm:not(.far) .fore { animation-delay: -.45s }
+#curtain .ground { stroke: #777; stroke-width: 2; stroke-dasharray: 14 9 4 9; animation-name: ground; animation-duration: .66s; animation-timing-function: linear }
+/* 走路：0% 腳跟著地、50% 腳尖離地，之後往前擺；身體在雙腳著地時最低，踩地的腳才不會浮起來 */
+@keyframes bob { 0%, 100% { transform: translateY(2.4px) } 50% { transform: none } }
+@keyframes thigh { 0%, 100% { transform: rotate(-25deg); animation-timing-function: linear } 50% { transform: rotate(23deg) } }
+@keyframes shin { 0%, 100% { transform: rotate(3deg) } 38% { transform: rotate(4deg) } 50% { transform: rotate(20deg) } 70% { transform: rotate(54deg) } 90% { transform: rotate(10deg) } }
+@keyframes swing { 0%, 100% { transform: rotate(-26deg) } 50% { transform: rotate(24deg) } }
+@keyframes fore { 0%, 100% { transform: rotate(-30deg) } 50% { transform: rotate(-10deg) } }
+@keyframes ground { to { stroke-dashoffset: 36 } }
+/* 偶爾出現：走到一半停下來，轉過來比 ya */
+#curtain .front { display: none }
+#curtain .face { stroke-width: 1.7 }
+#curtain .fingers { stroke-width: 2.6 }
+#curtain.ya .front { display: inline; animation: turn-in .14s .74s ease-out both }
+#curtain.ya .side { animation: turn-out .14s .6s ease-in both }
+#curtain.ya .ground { animation: ground .6s linear both }
+#curtain.ya .ya-arm { animation: raise .32s .86s cubic-bezier(.3, 1.6, .6, 1) both, wiggle .3s 1.25s ease-in-out 2 }
+@keyframes turn-out { to { transform: scaleX(0) } }
+@keyframes turn-in { from { transform: scaleX(0) } }
+@keyframes raise { from { transform: rotate(105deg) } }
+@keyframes wiggle { 50% { transform: rotate(-9deg) } }
+@media (prefers-reduced-motion: reduce) { #curtain :is([class], .ground) { animation-duration: 0s } }
+
+aside { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; min-width: 0 }
+h1 { margin: 0; font-size: 18px; font-weight: 600 }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+legend { padding: 0; margin-bottom: 4px; font-size: 13px; color: #b0b0b0 }
+fieldset label { cursor: pointer; white-space: nowrap }
+#panel label:has(:checked) { background: #e4e4e4; color: #1d1d1d }
+fieldset input { position: absolute; opacity: 0; pointer-events: none }
+:focus-visible, fieldset label:has(:focus-visible) { outline: 2px solid #ffd873; outline-offset: 2px }
+
+#objects { display: grid; gap: 6px }
+#objects fieldset { display: flex; flex-wrap: wrap; gap: 6px }
+#objects label { position: relative; padding: 4px 11px; border-radius: 6px; background: #3b3b3b }
+
+.place { display: grid; gap: 6px; justify-items: center }
+.place span { font-size: 13px; color: #b0b0b0 }
+#dome { position: relative; width: 132px; aspect-ratio: 1; border-radius: 50%; border: 1px solid #777; background: #232323; touch-action: none; cursor: pointer }
+#dome::before { content: ''; position: absolute; inset: 0; margin: auto; width: 22px; height: 22px; border-radius: 50%; background: #8a8a8a }
+#dome::after { content: ''; position: absolute; inset: 25%; border: 1px dashed #666; border-radius: 50% }
+#lamp { z-index: 1; position: absolute; width: 20px; height: 20px; margin: -10px; border-radius: 50%; background: #ffd873; box-shadow: 0 0 0 3px #232323 }
+
+.settings { display: grid; gap: 2px }
+label.range { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; white-space: nowrap }
+input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: #ffd873; height: 28px }
+.looks { display: grid; gap: 8px }
+.segment { display: flex }
+.segment label { position: relative; flex: 1; text-align: center; padding: 6px 0; border: 1px solid #666 }
+.segment label + label { border-left: 0 }
+.segment label:first-of-type { border-radius: 6px 0 0 6px }
+.segment label:last-of-type { border-radius: 0 6px 6px 0 }
+
+@media (max-aspect-ratio: 1) {
+  body { grid-template: 1fr auto / 100% }
+  aside { display: grid; grid-template-columns: 118px 1fr; gap: 10px 16px; align-items: center; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)) }
+  h1, .place span { display: none }
+  #objects, .looks { grid-column: 1 / -1 }
+  /* 物件排成一列，左右滑動 */
+  #objects { display: flex; gap: 14px; overflow-x: auto; margin: 0 -14px; padding: 2px 14px; scrollbar-width: none }
+  #objects fieldset { flex: none; flex-wrap: nowrap }
+  #objects legend { display: none }
+  #objects label { padding: 7px 13px }
+  #dome { width: 118px }
+  .settings { gap: 2px }
+  .looks { grid-template-columns: 2fr 3fr }
+  .looks legend { display: none }
+}

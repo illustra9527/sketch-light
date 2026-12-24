@@ -1,0 +1,144 @@
+// 自動檢查：開啟頁面、換幾種打光截圖到 tools/shots/，並量幾個點的亮度確認光影正確
+// 用法：node tools/shot.mjs
+import { chromium } from 'playwright-core'
+import { build } from 'vite'
+import { createServer } from 'node:http'
+import { mkdirSync, readFileSync } from 'node:fs'
+
+const OUT = 'tools/shots'
+mkdirSync(OUT, { recursive: true })
+// 測建置後的版本，才會和使用者看到的一樣（壓縮可能改變行為）。輸出到暫存位置，不影響 dist
+const DIST = 'node_modules/.shot'
+await build({ base: './', logLevel: 'error', build: { outDir: DIST, emptyOutDir: true } })
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css' }
+const server = createServer((q, a) => { const f = q.url === '/' ? '/index.html' : q.url; a.setHeader('content-type', TYPES[f.split('.').pop()] ?? 'text/plain'); a.end(readFileSync(DIST + f)) })
+await new Promise((done) => server.listen(0, done))
+const url = `http://localhost:${server.address().port}/`
+const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })
+const errors = []
+
+async function open(options) {
+  const page = await (await browser.newContext(options)).newPage()
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto(url)
+  return page
+}
+const clean = (page, n = 500) => page.waitForFunction((n) => Number(document.querySelector('#view').dataset.samples) >= n, n, { timeout: 60000 })
+/** 把燈放到俯視圖上的位置（-1～1） */
+async function light(page, x, y) {
+  const b = await page.locator('#dome').boundingBox()
+  await page.mouse.click(b.x + b.width * (x + 1) / 2, b.y + b.height * (y + 1) / 2)
+}
+/** 量截圖上某一小塊的平均亮度（0～255），座標是畫布的比例 */
+async function tone(page, x, y) {
+  const b = await page.locator('#view').boundingBox()
+  const png = await page.screenshot({ clip: { x: b.x + b.width * x - 3, y: b.y + b.height * y - 3, width: 6, height: 6 } })
+  return page.evaluate(async (src) => {
+    const i = new Image(); i.src = src; await i.decode()
+    const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0)
+    const d = c.getImageData(0, 0, i.width, i.height).data
+    let s = 0; for (let k = 0; k < d.length; k += 4) s += d[k]
+    return Math.round(s / (d.length / 4))
+  }, 'data:image/png;base64,' + png.toString('base64'))
+}
+
+const pick = async (page, name) => { await page.locator('#panel label').getByText(name, { exact: true }).click(); await clean(page); await page.waitForSelector('#curtain:not(.on)', { state: 'attached' }); await page.waitForTimeout(400) }
+const slide = (page, id, v) => page.evaluate(([id, v]) => { const i = document.getElementById(id); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, [id, v])
+
+const pc = await open({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+await clean(pc)
+await pc.waitForTimeout(900)
+await pc.screenshot({ path: `${OUT}/pc.png` })
+const names = await pc.locator('#objects label').allTextContents()
+for (const name of names) {
+  await pick(pc, name)
+  await pc.locator('#view').screenshot({ path: `${OUT}/物件-${name}.png` })
+}
+
+// 側光時，球的暗部只靠桌面反光照亮：桌面越白，暗部應該越亮
+await pick(pc, '球')
+await pick(pc, '石膏白')
+await light(pc, -0.8, 0)
+const dark = {}
+for (const name of ['黑', '灰', '白']) {
+  await pick(pc, name)
+  dark[name] = await tone(pc, 0.555, 0.62)
+}
+await pc.screenshot({ path: `${OUT}/石膏白.png` })
+console.log('暗部亮度', dark, dark['黑'] < dark['灰'] && dark['灰'] < dark['白'] ? '通過' : '不通過')
+
+await pick(pc, '靜物組')
+await pick(pc, '原色')
+await pick(pc, '木')
+for (const [name, x, y, set] of [['小燈窄光', -0.42, 0.26, { size: 0, beam: 20 }], ['大燈', -0.42, 0.26, { size: 1, beam: 90 }], ['逆光', 0.3, -0.6, { size: 0.45, beam: 58 }], ['轉動', -0.42, 0.26, { spin: 120 }]]) {
+  await light(pc, x, y)
+  for (const [id, v] of Object.entries(set)) await slide(pc, id, v)
+  await clean(pc)
+  await pc.locator('#view').screenshot({ path: `${OUT}/打光-${name}.png` })
+}
+
+// 換場景：連續擷取實際畫出來的小人（不含地板），姿勢要一直變化才算有在走路
+{
+  const svg = await pc.locator('#curtain svg').boundingBox(), clip = { x: svg.x, y: svg.y, width: svg.width, height: svg.height * 0.84 }
+  await pc.locator('#panel label').getByText('水果組', { exact: true }).click()
+  await pc.waitForSelector('#curtain.on')
+  const start = Date.now(), poses = new Set()
+  let n = 0
+  while (await pc.locator('#curtain.on').count()) {
+    const png = await pc.screenshot({ clip })
+    if (Date.now() - start > 200 && await pc.locator('#curtain.on').count()) { poses.add(png.toString('base64')); await pc.screenshot({ path: `${OUT}/走路-${n++}.png`, clip: svg }) }
+  }
+  console.log('換場景', Date.now() - start, 'ms，小人姿勢', poses.size, '種 / 擷取', n, '張', poses.size > Math.max(2, n / 2) ? '通過' : '不通過')
+}
+let from
+await pick(pc, '靜物組')
+
+// 拖動中：量幀率與每格的 GPU 時間，並留下拖動中與停手後的同一個畫面對照
+const b = await pc.locator('#view').boundingBox()
+await pc.mouse.move(b.x + 300, b.y + 400)
+await pc.mouse.down()
+await pc.evaluate(() => { window.__f = []; let last = performance.now(); const f = (t) => { if (!window.__f) return; window.__f.push(t - last); last = t; requestAnimationFrame(f) }; requestAnimationFrame(f); window.__gpu = []; new MutationObserver(() => window.__gpu.push(Number(document.querySelector('#view').dataset.fast))).observe(document.querySelector('#view'), { attributeFilter: ['data-fast'] }) })
+for (let i = 0; i < 120; i++) { await pc.mouse.move(b.x + 300 + i * 2, b.y + 400 + i); await pc.waitForTimeout(12) }
+const live = await pc.evaluate(() => {
+  const f = window.__f.slice(2).sort((a, b) => a - b), g = window.__gpu.sort((a, b) => a - b), at = (l, k) => Math.round(l[Math.floor(l.length * k)] * 10) / 10
+  window.__f = null
+  const v = document.querySelector('#view')
+  return { 平均幀率: Math.round(1000 / (f.reduce((a, b) => a + b) / f.length)), 最慢百分之五: at(f, 0.95) + ' ms', 每格GPU中位數: at(g, 0.5) + ' ms', 每格GPU最慢: at(g, 0.99) + ' ms', 畫布: `${v.width}x${v.height}` }
+})
+console.log('拖動中', live)
+await pc.locator('#view').screenshot({ path: `${OUT}/拖動中.png` })
+from = Date.now()
+await clean(pc)
+console.log('停手後完全算好需要', Date.now() - from, 'ms')
+await pc.locator('#view').screenshot({ path: `${OUT}/停手後.png` })
+await pc.mouse.up()
+
+for (const [name, width, height] of [['phone', 390, 760], ['tablet', 820, 1100]]) {
+  const m = await open({ viewport: { width, height }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })
+  await clean(m)
+  await m.waitForSelector('#curtain:not(.on)', { state: 'attached' })
+  await m.waitForTimeout(500)
+  await m.screenshot({ path: `${OUT}/${name}.png` })
+  if (name === 'phone') {
+    const lamp = () => m.evaluate(() => document.querySelector('#lamp').style.left), before = await lamp()
+    const cdp = await m.context().newCDPSession(m), touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 300 }] })
+    await touch('touchStart', 100)
+    for (let x = 110; x <= 260; x += 10) await touch('touchMove', x)
+    await touch('touchEnd')
+    const after = await lamp()
+    console.log('手指拖動', before, '→', after, before !== after ? '通過' : '不通過')
+  }
+  await m.close()
+}
+
+// 沒有 WebGPU 的瀏覽器應該看到說明
+const old = await browser.newPage()
+await old.addInitScript(() => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }))
+await old.goto(url)
+await old.waitForSelector('#message:not([hidden])')
+console.log('不支援時：', await old.textContent('#message'))
+
+console.log(errors.length ? ['主控台錯誤：', ...errors].join('\n') : '主控台沒有錯誤')
+await browser.close()
+server.close()

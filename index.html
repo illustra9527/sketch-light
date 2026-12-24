@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>素描光影觀察台</title>
+  <meta name="description" content="移動光源，觀察石膏、水果和靜物的明暗、反光與影子。">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <canvas id="view"></canvas>
+    <div id="curtain" class="on" role="status">
+      <svg viewBox="-44 -46 88 88" aria-hidden="true">
+        <g class="side">
+        <g class="walker">
+          <g transform="translate(1.4 -20)"><g class="arm far"><path d="M0 0V11"/><g transform="translate(0 11)"><g class="fore"><path d="M0 0V11"/></g></g></g></g>
+          <g class="leg far"><path d="M0 0V15"/><g transform="translate(0 15)"><g class="shin"><path d="M0 0V15h5"/></g></g></g>
+          <path d="M0 0L1.5-22"/><circle cx="3" cy="-31.5" r="6.5"/>
+          <g class="leg"><path d="M0 0V15"/><g transform="translate(0 15)"><g class="shin"><path d="M0 0V15h5"/></g></g></g>
+          <g transform="translate(1.4 -20)"><g class="arm"><path d="M0 0V11"/><g transform="translate(0 11)"><g class="fore"><path d="M0 0V11"/></g></g></g></g>
+        </g>
+        </g>
+        <g class="front">
+          <path d="M0-24V0M-9 31H-6L0 0L6 31H9M0-20L-10-12L-1-4"/><circle cy="-31.5" r="7.5"/>
+          <path class="face" d="M-2.8-33v.8M1.4-32.5h2.8M-3-28.8Q0-26 3-28.8"/>
+          <g transform="translate(0 -20)"><g class="ya-arm"><path d="M0 0L11-2L15-12"/><path class="fingers" d="M15-12L12-21M15-12L20-20"/></g></g>
+        </g>
+        <path class="ground" d="M-42 33H42"/>
+      </svg>
+      <p>轉換場景中</p>
+    </div>
+    <p id="message" role="alert" hidden></p>
+  </main>
+  <aside id="panel">
+    <h1>素描光影觀察台</h1>
+    <div id="objects" role="group" aria-label="物件"></div>
+    <div class="place">
+      <div id="dome" tabindex="0" role="application" aria-label="光源位置，從上方往下看。用方向鍵移動"><div id="lamp"></div></div>
+      <span>你在這一側</span>
+    </div>
+    <div class="settings">
+      <label class="range">燈的大小<input id="size" type="range" min="0" max="1" step="0.01" value="0.45"></label>
+      <label class="range">照射範圍<input id="beam" type="range" min="12" max="90" step="1" value="58"></label>
+      <label class="range">燈的距離<input id="distance" type="range" min="4" max="8" step="0.05" value="5.5"></label>
+      <label class="range">轉動物件<input id="spin" type="range" min="-180" max="180" step="1" value="0"></label>
+    </div>
+    <div class="looks">
+      <fieldset class="segment">
+        <legend>顏色</legend>
+        <label><input type="radio" name="color" value="real" checked>原色</label>
+        <label><input type="radio" name="color" value="plaster">石膏白</label>
+      </fieldset>
+      <fieldset class="segment">
+        <legend>桌面</legend>
+        <label><input type="radio" name="table" value="0" checked>木</label>
+        <label><input type="radio" name="table" value="1">白</label>
+        <label><input type="radio" name="table" value="2">灰</label>
+        <label><input type="radio" name="table" value="3">黑</label>
+      </fieldset>
+    </div>
+  </aside>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
