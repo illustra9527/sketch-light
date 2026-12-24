@@ -2,6 +2,7 @@ import traceCode from './trace.wgsl?raw'
 import shapesCode from './shapes.wgsl?raw'
 import { pack, scansIn, shader, type Put } from './scenes'
 import { unpackScan } from './scan'
+import { sortTones, TONES, type Tones } from './tones'
 
 export interface Scene {
   light: [number, number, number]
@@ -11,6 +12,7 @@ export interface Scene {
   plaster: boolean
   table: number
   levels: number        // 明度分階：0 不分、3 或 5 階
+  tones: number         // 五大調：0 不用、1 只分區、2 分區並上色
   puts: Put[]
   spin: number
 }
@@ -23,11 +25,14 @@ const UNIFORM = 64 + 6 * 48
 const GRID = [128, 84, 128]
 const CORE = 64            // 掃描模型的 3D 格子每邊幾格
 
-type Pass = 'bake' | 'prime' | 'quick' | 'bounce' | 'refine'
-const PASSES: Pass[] = ['bake', 'prime', 'quick', 'bounce', 'refine']
+type Pass = 'bake' | 'prime' | 'quick' | 'bounce' | 'measure' | 'refine'
+const PASSES: Pass[] = ['bake', 'prime', 'quick', 'bounce', 'measure', 'refine']
+/** 順序就是 trace.wgsl 和 scan.wgsl 的 binding 編號 */
+const NAMES = ['s', 'sum', 'grid', 'sampler', 'bakeTo', 'seen', 'soft', 'mesh', 'skin', 'bump', 'matte', 'core', 'coreTo', 'raw', 'zones']
+const HUES = `const HUES = array(${TONES.map(({ hue }) => `vec3f(${[1, 3, 5].map((i) => (parseInt(hue.slice(i, i + 2), 16) / 255).toFixed(3))})`)});\n`
 
 /** 畫面計算。場景變動時先用快速近似顯示，停手後在背後算精確結果，乾淨了再淡入（見 trace.wgsl） */
-export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: { loading(yes: boolean): void; fail(e: unknown): void }) {
+export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: { loading(yes: boolean): void; tones(t: Tones): void; fail(e: unknown): void }) {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) return null
   const device = await adapter.requestDevice()
@@ -39,14 +44,14 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
   const uniform = device.createBuffer({ size: UNIFORM, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const grid = device.createTexture({ size: GRID, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView()
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' })
-  const storage = (size: number) => device.createBuffer({ size, usage: GPUBufferUsage.STORAGE })
+  const storage = (size: number, more = 0) => device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | more })
 
   let loaded: Put[] | undefined, loading: Put[] | undefined
   let pipes: Record<Pass, GPUComputePipeline> & { show: GPURenderPipeline }
-  let buffers: Record<'sum' | 'seen' | 'soft', GPUBuffer> | undefined
+  let buffers: Record<'sum' | 'seen' | 'soft' | 'raw' | 'zones' | 'read', GPUBuffer> | undefined
   let groups: Record<Pass | 'show', GPUBindGroup> | undefined
-  let baked = '', primed = '', lit = ''       // 目前算好的是哪一種狀態，不同才重算
-  let shown = 0                               // 畫面上目前是分幾階
+  let baked = '', primed = '', lit = '', measured = ''       // 目前算好的是哪一種狀態，不同才重算
+  let shown = '', sorted = 0                  // 畫面上目前怎麼顯示、五大調分過幾次
   let done = 0, perRound = 1, shrink = 1, slow = 0, busy = false, raf = 0
 
   async function get(url: string) {
@@ -92,7 +97,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
   async function load(puts: Put[]) {
     loading = puts
     on.loading(true)
-    const module = device.createShaderModule({ code: shapesCode + shader(puts) + traceCode })
+    const module = device.createShaderModule({ code: HUES + shapesCode + shader(puts) + traceCode })
     const names = scansIn(puts)
     const [models, voxels, show, ...rest] = await Promise.all([
       Promise.all(names.map((name) => fetchScan(name, names.length > 2 ? 'color-small' : 'color'))),
@@ -114,7 +119,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
       device.queue.submit([encoder.finish()])
     }
     groups = undefined
-    baked = primed = lit = ''
+    baked = primed = lit = measured = ''
     shrink = 1
     wake()
   }
@@ -128,21 +133,25 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
       canvas.width = width
       canvas.height = height
       for (const b of Object.values(buffers ?? {})) b.destroy()
-      buffers = { sum: storage(width * height * 16), seen: storage(width * height * 16), soft: storage(Math.ceil(width / 4) * Math.ceil(height / 4) * 16) }
+      const cells = Math.ceil(width / 4) * Math.ceil(height / 4)
+      buffers = {
+        sum: storage(width * height * 16), seen: storage(width * height * 16), soft: storage(cells * 16),
+        raw: storage(cells * 4, GPUBufferUsage.COPY_SRC), zones: storage(cells * 4, GPUBufferUsage.COPY_DST),
+        read: device.createBuffer({ size: cells * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+      }
       groups = undefined
-      primed = lit = ''
+      primed = lit = measured = ''
     }
     if (!groups) {
-      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft }, ...scan?.views }
-      const names = Object.keys(all)      // 順序就是 trace.wgsl 和 scan.wgsl 的 binding 編號
+      const all = { s: { buffer: uniform }, sum: { buffer: buffers.sum }, grid, sampler, bakeTo: grid, seen: { buffer: buffers.seen }, soft: { buffer: buffers.soft }, raw: { buffer: buffers.raw }, zones: { buffer: buffers.zones }, ...scan?.views }
       const group = (pass: Pass | 'show', ...use: string[]) => device.createBindGroup({
-        layout: pipes[pass].getBindGroupLayout(0), entries: use.map((n) => ({ binding: names.indexOf(n), resource: all[n as keyof typeof all]! })),
+        layout: pipes[pass].getBindGroupLayout(0), entries: use.map((n) => ({ binding: NAMES.indexOf(n), resource: all[n as keyof typeof all]! })),
       })
       const far = scan ? ['mesh', 'core'] : [], face = scan ? [...far, 'skin', 'bump', 'matte'] : [], smooth = scan ? ['sampler'] : []
       groups = {
         bake: group('bake', 's', 'bakeTo', ...smooth, ...far), prime: group('prime', 's', 'seen', ...smooth, ...face), quick: group('quick', 's', 'seen', ...smooth, ...far),
         bounce: group('bounce', 's', 'grid', 'sampler', 'seen', 'soft', ...far), refine: group('refine', 's', 'sum', 'grid', 'sampler', ...face),
-        show: group('show', 's', 'sum', 'seen', 'soft'),
+        measure: group('measure', 's', 'seen', 'soft', 'raw'), show: group('show', 's', 'sum', 'seen', 'soft', 'zones'),
       }
     }
     return true
@@ -167,11 +176,14 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     baked = wantBake
     primed = wantPrime
     lit = wantLight
+    const measure = scene.tones > 0 && measured !== wantPrime + wantLight
+    if (measure) { run.push('measure'); measured = wantPrime + wantLight }
     const fast = run.length > 0
     canvas.dataset.samples = String(done)       // 給 tools/shot.mjs 判斷畫面算好了沒
     const enough = done >= ENOUGH
-    if (!fast && enough && scene.levels === shown) return
-    shown = scene.levels
+    const view = [scene.levels, scene.tones, sorted].join()
+    if (!fast && enough && view === shown) return
+    shown = view
     if (!fast && !enough) run.push('refine')
     const count = fast || enough ? 0 : Math.max(1, Math.round(perRound))
 
@@ -180,7 +192,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     floats.set([...scene.light, scene.lightSize])
     uints.set([width, height, done, count], 4)
     floats.set([cos(scene.beam), cos(scene.beam * 0.55), scene.near], 8)
-    uints.set([Number(scene.plaster), scene.table, scene.puts.length, scene.levels], 11)
+    uints.set([Number(scene.plaster), scene.table, scene.puts.length, scene.levels, scene.tones], 11)
     pack(scene.puts, scene.spin, floats, uints, 16)
     device.queue.writeBuffer(uniform, 0, data)
 
@@ -191,11 +203,13 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
       compute.setBindGroup(0, groups![pass])
       if (pass === 'bake') compute.dispatchWorkgroups(GRID[0] / 4, GRID[1] / 4, GRID[2] / 4)
       else {
-        const cell = pass === 'bounce' ? 32 : 8
+        const cell = pass === 'bounce' || pass === 'measure' ? 32 : 8
         compute.dispatchWorkgroups(Math.ceil(width / cell), Math.ceil(height / cell))
       }
     }
     compute.end()
+    const { raw, zones, read } = buffers!
+    if (measure) encoder.copyBufferToBuffer(raw, read)
     const render = encoder.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] })
     render.setPipeline(pipes.show)
     render.setBindGroup(0, groups!.show)
@@ -207,9 +221,17 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     device.queue.submit([encoder.finish()])
     done += count
     canvas.dataset.samples = String(done)
-    device.queue.onSubmittedWorkDone().then(() => {
-      busy = false
+    device.queue.onSubmittedWorkDone().then(async () => {
       const ms = performance.now() - from
+      if (measure) {
+        await read.mapAsync(GPUMapMode.READ)
+        const tones = sortTones(new Uint32Array(read.getMappedRange()).slice(), Math.ceil(width / 4), Math.ceil(height / 4))
+        read.unmap()
+        device.queue.writeBuffer(zones, 0, new Uint32Array(tones.zone))
+        sorted++
+        on.tones(tones)
+      }
+      busy = false
       if (fast) {
         canvas.dataset.fast = ms.toFixed(1)
         // 連續太慢代表顯示卡吃不消，改用較低的解析度；換場景時會再從原本的解析度開始

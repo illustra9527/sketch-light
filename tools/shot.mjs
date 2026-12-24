@@ -68,6 +68,39 @@ for (const name of ['黑', '灰', '白']) {
 await pc.screenshot({ path: `${OUT}/石膏白.png` })
 console.log('暗部亮度', dark, dark['黑'] < dark['灰'] && dark['灰'] < dark['白'] ? '通過' : '不通過')
 
+// 五大調：同一顆球，白桌面有反光，黑桌面沒有；猜題圈起來的地方，上色後要和答案同一個顏色
+await pick(pc, '標示')
+const shown = {}
+for (const name of ['黑', '白']) {
+  await pick(pc, name)
+  shown[name] = await pc.locator('#tags div:not([hidden])').allTextContents()
+  await pc.locator('main').screenshot({ path: `${OUT}/五大調-${name}桌面.png` })
+}
+console.log('五大調', shown, !shown['黑'].includes('反光') && ['亮面', '灰面', '明暗交界線', '反光', '投影'].every((n) => shown['白'].includes(n)) ? '通過' : '不通過')
+await pick(pc, '猜題')
+let match = 0
+for (let k = 0; k < 10; k++) {
+  await pc.waitForSelector('#ring:not([hidden])', { state: 'attached' })
+  if (!k) await pc.screenshot({ path: `${OUT}/猜題.png` })
+  await pc.locator('#quiz div button').nth(k % 5).click()
+  await clean(pc, 100)
+  const at = await pc.evaluate(() => { const r = document.querySelector('#ring'), { e, f } = new DOMMatrix(r.style.transform); r.style.opacity = 0; return { x: e - 1, y: f - 1, width: 2, height: 2 } })
+  const png = await pc.screenshot({ clip: at })
+  match += await pc.evaluate(async (src) => {
+    document.querySelector('#ring').style.opacity = 1
+    const i = new Image(); i.src = src; await i.decode()
+    const c = new OffscreenCanvas(2, 1).getContext('2d')
+    c.drawImage(i, 0, 0, 1, 1); c.fillStyle = getComputedStyle(document.querySelector('#quiz .yes')).getPropertyValue('--hue'); c.fillRect(1, 0, 1, 1)
+    const d = c.getImageData(0, 0, 2, 1).data, hue = ([r, g, b]) => Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b), off = Math.abs(hue(d.slice(0, 3)) - hue(d.slice(4, 7)))
+    return Math.min(off, 2 * Math.PI - off) < 0.4 ? 1 : 0
+  }, 'data:image/png;base64,' + png.toString('base64'))
+  if (k < 9) await pc.locator('#next').click()
+}
+await pc.screenshot({ path: `${OUT}/猜題-答案.png` })
+console.log('猜題', `${match}／10 題的位置和答案一致`, match === 10 ? '通過' : '不通過')
+await pick(pc, '不標示')
+await light(pc, -0.42, 0.26)
+
 // 明度分階：畫面應該只剩那幾種灰，而且切換時不用重算
 await pick(pc, '石膏組')
 for (const n of [5, 3]) {
