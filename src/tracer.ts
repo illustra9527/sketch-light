@@ -11,7 +11,7 @@ export interface Scene {
   near: number          // 亮度校正的基準距離
   plaster: boolean
   table: number
-  levels: number        // 明度分階：0 不分、3 或 5 階
+  levels: number        // 明度分階：0 不分、3 或 5 階、1 剪影
   tones: number         // 五大調：0 不用、1 只分區、2 分區並上色
   puts: Put[]
   spin: number

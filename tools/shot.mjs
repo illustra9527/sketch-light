@@ -117,7 +117,16 @@ for (const n of [5, 3]) {
   }, ['data:image/png;base64,' + readFileSync(`${OUT}/明度-${n}階.png`).toString('base64'), n])
   console.log(`明度 ${n} 階`, share + '% 的畫面是這幾種灰', share > 97 && !again ? '通過' : '不通過')
 }
-await pick(pc, '不分階')
+// 剪影：只有黑白兩種灰，水壺把手中間的空隙也要挖空；和五大調不能同時選
+await pick(pc, '水壺')
+await pick(pc, '標示')
+await pc.locator('#panel label').getByText('剪影', { exact: true }).click()
+await pc.waitForTimeout(300)
+const flat = { 把手中間: await tone(pc, 0.344, 0.5), 壺身: await tone(pc, 0.5, 0.6), 桌面影子: await tone(pc, 0.8, 0.67) }
+await pc.locator('#view').screenshot({ path: `${OUT}/剪影.png` })
+const alone = await pc.evaluate(() => document.querySelector('[name=tones]:checked').value === 'off' && document.querySelector('#tags').hidden)
+console.log('剪影', flat, flat['把手中間'] < 40 && flat['桌面影子'] < 40 && flat['壺身'] > 215 && alone ? '通過' : '不通過')
+await pick(pc, '不分')
 
 await pick(pc, '靜物組')
 await pick(pc, '原色')

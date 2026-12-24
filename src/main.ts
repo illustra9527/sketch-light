@@ -128,7 +128,12 @@ function label(t: Tones) {
 
 $('objects').innerHTML = GROUPS.map(({ title, items }, g) => `<fieldset><legend>${title}</legend>${Object.keys(items).map((name, i) =>
   `<label><input type="radio" name="object" value="${g}/${name}" ${g + i ? '' : 'checked'}>${name}</label>`).join('')}</fieldset>`).join('')
-$('panel').addEventListener('input', update)
+$('panel').addEventListener('input', (e) => {
+  // 剪影沒有明暗，不能同時標五大調；以剛選的為準
+  if (picked('levels') === '1' && picked('tones') !== 'off')
+    document.querySelector<HTMLInputElement>((e.target as HTMLInputElement).name === 'tones' ? '[name=levels][value="0"]' : '[name=tones][value=off]')!.checked = true
+  update()
+})
 
 function drag(el: HTMLElement, move: (e: PointerEvent) => void, down = move) {
   el.addEventListener('pointerdown', (e) => { if (e.isPrimary) { el.setPointerCapture(e.pointerId); down(e); update() } })

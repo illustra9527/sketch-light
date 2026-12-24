@@ -24,7 +24,7 @@ struct Scene {
   plaster: u32,         // 1 = 全部改成石膏白
   table: u32,           // 0 木桌、1 白、2 灰、3 黑
   things: u32,
-  levels: u32,          // 明度分階：0 不分、3 或 5 階
+  levels: u32,          // 明度分階：0 不分、3 或 5 階、1 剪影
   tones: u32,           // 五大調：0 不用、1 只分區、2 分區並上色
   thing: array<Thing, 6>,
 }
@@ -619,8 +619,23 @@ fn squint(pixel: vec2u) -> vec3f {
   return total.rgb / total.a;
 }
 
+/** 剪影：這個像素有多少是物件。和旁邊的像素平均，邊緣才不會有鋸齒 */
+fn figure(pixel: vec2u) -> f32 {
+  var sum = 0.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y), vec2i(0), vec2i(s.size) - 1));
+      let v = seen[q.y * s.size.x + q.x];
+      if (bitcast<f32>(v.x) >= 0.0 && owner(v.w) < 6u) { sum += f32((2 - abs(x)) * (2 - abs(y))) / 16.0; }
+    }
+  }
+  return sum;
+}
+
 @fragment fn show(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let pixel = vec2u(at.xy);
+  // 和紙上練習負空間一樣：空隙塗黑，物件留白
+  if (s.levels == 1u) { return vec4f(vec3f(mix(0.13, 0.88, figure(pixel))), 1.0); }
   let done = f32(s.start + s.count);
   let sure = smoothstep(6.0, 60.0, done);          // 精確結果夠乾淨了才淡入
   var x = vec3f(0.0);
