@@ -9,7 +9,7 @@ const canvas = $<HTMLCanvasElement>('view'), dome = $('dome'), lamp = $('lamp')
 const LOWEST = 8, EDGE = 1 - LOWEST / 90
 const BACK = -4            // 燈不能退到背景布裡
 const at = { x: -0.42, y: 0.26 }
-const scene: Scene = { light: [0, 0, 0], lightSize: 0, beam: 0, near: 0, plaster: false, table: 0, puts: [], spin: 0 }
+const scene: Scene = { light: [0, 0, 0], lightSize: 0, beam: 0, near: 0, plaster: false, table: 0, levels: 0, puts: [], spin: 0 }
 let wake = () => {}
 
 const value = (id: string) => $<HTMLInputElement>(id).valueAsNumber
@@ -26,6 +26,7 @@ function update() {
   scene.beam = value('beam')
   scene.spin = value('spin')
   scene.table = Number(picked('table'))
+  scene.levels = Number(picked('levels'))
   scene.plaster = picked('color') === 'plaster'
   const [group, name] = picked('object').split('/')
   scene.puts = GROUPS[Number(group)].items[name]

@@ -68,6 +68,24 @@ for (const name of ['黑', '灰', '白']) {
 await pc.screenshot({ path: `${OUT}/石膏白.png` })
 console.log('暗部亮度', dark, dark['黑'] < dark['灰'] && dark['灰'] < dark['白'] ? '通過' : '不通過')
 
+// 明度分階：畫面應該只剩那幾種灰，而且切換時不用重算
+await pick(pc, '石膏組')
+for (const n of [5, 3]) {
+  await pc.locator('#panel label').getByText(n + ' 階', { exact: true }).click()
+  await pc.waitForTimeout(200)
+  const again = await pc.evaluate(() => Number(document.querySelector('#view').dataset.samples)) < 500
+  await pc.locator('#view').screenshot({ path: `${OUT}/明度-${n}階.png` })
+  const share = await pc.evaluate(async ([src, n]) => {
+    const i = new Image(); i.src = src; await i.decode()
+    const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0)
+    const d = c.getImageData(0, 0, i.width, i.height).data, grays = Array.from({ length: n }, (_, k) => (k + 0.5) / n * 255)
+    let hit = 0; for (let k = 0; k < d.length; k += 4) if (grays.some((g) => Math.abs(d[k] - g) < 3)) hit++
+    return Math.round(hit / (d.length / 4) * 1000) / 10
+  }, ['data:image/png;base64,' + readFileSync(`${OUT}/明度-${n}階.png`).toString('base64'), n])
+  console.log(`明度 ${n} 階`, share + '% 的畫面是這幾種灰', share > 97 && !again ? '通過' : '不通過')
+}
+await pick(pc, '不分階')
+
 await pick(pc, '靜物組')
 await pick(pc, '原色')
 await pick(pc, '木')

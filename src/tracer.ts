@@ -9,6 +9,7 @@ export interface Scene {
   near: number          // 亮度校正的基準距離
   plaster: boolean
   table: number
+  levels: number        // 明度分階：0 不分、3 或 5 階
   puts: Put[]
   spin: number
 }
@@ -43,6 +44,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
   let buffers: Record<'sum' | 'seen' | 'soft', GPUBuffer> | undefined
   let groups: Record<Pass | 'show', GPUBindGroup> | undefined
   let baked = '', primed = '', lit = ''       // 目前算好的是哪一種狀態，不同才重算
+  let shown = 0                               // 畫面上目前是分幾階
   let done = 0, perRound = 1, shrink = 1, slow = 0, busy = false, raf = 0
 
   /** 只編譯這組物件用到的形狀 */
@@ -112,16 +114,18 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     lit = wantLight
     const fast = run.length > 0
     canvas.dataset.samples = String(done)       // 給 tools/shot.mjs 判斷畫面算好了沒
-    if (!fast && done >= ENOUGH) return
-    if (!fast) run.push('refine')
-    const count = fast ? 0 : Math.max(1, Math.round(perRound))
+    const enough = done >= ENOUGH
+    if (!fast && enough && scene.levels === shown) return
+    shown = scene.levels
+    if (!fast && !enough) run.push('refine')
+    const count = fast || enough ? 0 : Math.max(1, Math.round(perRound))
 
     const data = new ArrayBuffer(UNIFORM), floats = new Float32Array(data), uints = new Uint32Array(data)
     const cos = (deg: number) => Math.cos(deg * Math.PI / 180)
     floats.set([...scene.light, scene.lightSize])
     uints.set([width, height, done, count], 4)
     floats.set([cos(scene.beam), cos(scene.beam * 0.55), scene.near], 8)
-    uints.set([Number(scene.plaster), scene.table, scene.puts.length], 11)
+    uints.set([Number(scene.plaster), scene.table, scene.puts.length, scene.levels], 11)
     pack(scene.puts, scene.spin, floats, uints, 16)
     device.queue.writeBuffer(uniform, 0, data)
 
@@ -156,7 +160,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
         // 連續太慢代表顯示卡吃不消，改用較低的解析度；換場景時會再從原本的解析度開始
         slow = ms > 28 ? slow + 1 : 0
         if (slow > 5 && shrink > 0.5) { shrink *= 0.8; slow = 0 }
-      } else perRound = Math.min(64, Math.max(1, perRound * Math.min(2, Math.max(0.5, BUDGET / ms))))
+      } else if (count) perRound = Math.min(64, Math.max(1, perRound * Math.min(2, Math.max(0.5, BUDGET / ms))))
       if (loading === loaded && done >= READY) { loading = undefined; on.loading(false) }
       wake()
     }, () => {})

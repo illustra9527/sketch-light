@@ -24,6 +24,7 @@ struct Scene {
   plaster: u32,         // 1 = 全部改成石膏白
   table: u32,           // 0 木桌、1 白、2 灰、3 黑
   things: u32,
+  levels: u32,          // 明度分階：0 不分、3 或 5 階
   thing: array<Thing, 6>,
 }
 @group(0) @binding(0) var<uniform> s: Scene;
@@ -317,6 +318,8 @@ fn prime(@builtin(global_invocation_id) id: vec3u) {
   seen[id.y * s.size.x + id.x] = v;
 }
 
+const RIM = 4u;
+const SIDES = array(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1));
 // 相鄰 4×4 個像素各查燈上不同的一點，顯示時再平均，等於每個像素查了 16 點，而且沒有雜點
 @compute @workgroup_size(8, 8)
 fn quick(@builtin(global_invocation_id) id: vec3u) {
@@ -330,7 +333,14 @@ fn quick(@builtin(global_invocation_id) id: vec3u) {
   let lamp = lampPoint(sqrt((k + 0.5) / 16.0) * vec2f(cos(k * 2.39996), sin(k * 2.39996)));
   var shade = 2u;                       // 0 被擋住、1 照得到、2 背對燈，不列入平均
   if (shed(p, n, lamp) > 0.0) { shade = select(1u, 0u, blocked(p, normalize(lamp - p), distance(lamp, p))); }
-  seen[at].w = shade;
+  // 旁邊是別的面：這個像素的精確結果會混到兩個面，分階時不能拿來平均（見 squint）
+  var rim = false;
+  for (var i = 0; i < 4; i++) {
+    let q = vec2u(clamp(vec2i(id.xy) + SIDES[i], vec2i(0), vec2i(s.size) - 1));
+    let w = seen[q.y * s.size.x + q.x];
+    rim = rim || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.9;
+  }
+  seen[at].w = shade | select(0u, RIM, rim);
 }
 
 fn softSize() -> vec2u { return (s.size + CELL - 1u) / CELL; }
@@ -430,9 +440,10 @@ fn preview(pixel: vec2u) -> vec3f {
     for (var x = -3; x <= 3; x++) {
       let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y), vec2i(0), last));
       let w = seen[q.y * s.size.x + q.x];
-      if (w.w == 2u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.8) { continue; }
+      let lit = w.w & 3u;
+      if (lit == 2u || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.8) { continue; }
       let share = f32((4 - abs(x)) * (4 - abs(y))) / 256.0;
-      open += share * f32(w.w);
+      open += share * f32(lit);
       all += share;
     }
   }
@@ -471,19 +482,51 @@ fn preview(pixel: vec2u) -> vec3f {
   return warm() * glow * e * open + back * (m.color * (1.0 - shine) + shine);
 }
 
+/** 分階用：把同一個面上的鄰近像素平均，像瞇眼看一樣去掉細節，交界處也不會有雜點 */
+fn squint(pixel: vec2u) -> vec3f {
+  let v = seen[pixel.y * s.size.x + pixel.x];
+  let t = bitcast<f32>(v.x);
+  let n = unpackNormal(v.y);
+  let last = vec2i(s.size) - 1;
+  var total = vec4f(0.0);
+  for (var y = -3; y <= 3; y++) {
+    for (var x = -3; x <= 3; x++) {
+      if (x * x + y * y > 10) { continue; }
+      let q = vec2u(clamp(vec2i(pixel) + vec2i(x, y) * 2, vec2i(0), last));
+      let at = q.y * s.size.x + q.x;
+      let w = seen[at];
+      if (w.w >= RIM || abs(bitcast<f32>(w.x) - t) > 0.15 || dot(unpackNormal(w.y), n) < 0.9) { continue; }
+      total += sum[at];
+    }
+  }
+  if (total.a == 0.0) { total = sum[pixel.y * s.size.x + pixel.x]; }     // 蘋果梗這類很細的地方
+  return total.rgb / total.a;
+}
+
 @fragment fn show(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let pixel = vec2u(at.xy);
   let done = f32(s.start + s.count);
   let sure = smoothstep(6.0, 60.0, done);          // 精確結果夠乾淨了才淡入
   var x = vec3f(0.0);
   if (sure > 0.0) {
-    let v = sum[pixel.y * s.size.x + pixel.x];
-    x = v.rgb / v.a;
+    if (s.levels > 0u) { x = squint(pixel); } else {
+      let v = sum[pixel.y * s.size.x + pixel.x];
+      x = v.rgb / v.a;
+    }
   }
   if (sure < 1.0) { x = mix(preview(pixel), x, sure); }
   // 只壓縮快要過曝的部分，其餘亮度不動，明暗關係才可信
   x = select(x, 0.8 + 0.2 * (1.0 - exp((0.8 - x) / 0.2)), x > vec3f(0.8));
+  if (s.levels > 0u) { x = vec3f(dot(x, vec3f(0.2126, 0.7152, 0.0722))); }
   x = select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, 12.92 * x, x < vec3f(0.0031308));
+  if (s.levels > 0u) {
+    // 石膏白：依看起來的亮度平均切成幾段。原色的東西整體較暗，分界跟著往暗處移，才不會全部擠在最暗那一階。
+    // 每段只用中間那個灰；交界處柔化一個像素，才不會有鋸齒
+    let n = f32(s.levels);
+    let v = pow(min(x.r, 0.999), select(0.65, 1.0, s.plaster == 1u)) * n;
+    let edge = clamp(fwidth(v), 0.01, 0.5);
+    return vec4f(vec3f((floor(v) + smoothstep(1.0 - edge, 1.0, fract(v)) + 0.5) / n), 1.0);
+  }
   // 加上不到一階的雜訊，平滑的牆面才不會出現一圈一圈的色階
   let dither = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   return vec4f(x + dither / 255.0, 1.0);
