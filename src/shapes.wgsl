@@ -99,6 +99,119 @@ fn shape_knife(at: vec3f, q: vec2f) -> f32 {
   return min(min(handle, collar), blade) * 0.85;
 }
 
+// 木頭：當成一塊實心的木頭來算。年輪、樹節、裂縫都定義在立體空間裡，端面和側面只是切到同一塊木頭的不同面，所以會接得起來。
+// 長邊沿 x，裂得厲害的那一端在 -x
+const WOOD = vec3f(1.0, 0.58, 0.6);
+const KNOTS = array(vec4f(0.32, -0.1, 1.0, 0.2), vec4f(-0.35, 0.16, -1.0, 0.13));      // 從哪裡長出來（x）、往上斜多少、朝哪一側、多粗
+/** 木頭裡的一點，換算成在樹幹裡的位置：xy 是離樹心多遠（木紋遇到樹節會繞過去），z 是離樹節中心多遠，小於 1 就在樹節裡 */
+fn timber(p: vec3f) -> vec3f {
+  var v = vec2f(p.z, p.y - WOOD.y) - vec2f(0.03 * sin(p.x * 1.7 + 0.5), -0.08 + 0.05 * p.x + 0.02 * sin(p.x * 2.6));
+  var knot = 9.0;
+  for (var i = 0; i < 2; i++) {
+    let k = KNOTS[i];
+    let s = v.x * k.z;
+    if (s < 0.05) { continue; }
+    let r = k.w * s;
+    let d = vec2f((p.x - k.x - 0.12 * s) * 0.72, v.y - k.y * s);
+    let q = dot(d, d);
+    v.y -= d.y * r * r / max(q, r * r);
+    knot = min(knot, sqrt(q) / r * (0.86 + 0.28 * noise(vec3f(normalize(d + 1e-5) * 1.6, s * 2.0) + f32(i) * 7.0)));
+  }
+  return vec3f(v, knot);
+}
+/** 裂縫從樹心往外裂：方向、從離樹心多遠開始、多寬、沿著木頭裂多長（負的是從 +x 那一端裂過來） */
+struct Crack { way: vec2f, from_r: f32, wide: f32, long: f32 }
+const CRACKS = array(
+  Crack(vec2f(cos(0.62), sin(0.62)), 0.02, 0.034, 1.55), Crack(vec2f(cos(3.62), sin(3.62)), 0.03, 0.03, 1.1), Crack(vec2f(cos(5.0), sin(5.0)), 0.0, 0.036, 0.9),
+  Crack(vec2f(cos(-0.06), sin(-0.06)), 0.2, 0.014, 0.75), Crack(vec2f(cos(1.12), sin(1.12)), 0.42, 0.013, 0.34), Crack(vec2f(cos(1.42), sin(1.42)), 0.36, 0.016, 0.55),
+  Crack(vec2f(cos(1.78), sin(1.78)), 0.44, 0.012, 0.28), Crack(vec2f(cos(2.12), sin(2.12)), 0.4, 0.015, 0.42), Crack(vec2f(cos(2.9), sin(2.9)), 0.3, 0.011, 0.5),
+  Crack(vec2f(cos(4.3), sin(4.3)), 0.3, 0.012, 0.4), Crack(vec2f(cos(0.3), sin(0.3)), 0.03, 0.026, -0.8), Crack(vec2f(cos(2.5), sin(2.5)), 0.05, 0.028, -1.0),
+  Crack(vec2f(cos(1.35), sin(1.35)), 0.3, 0.014, -0.5), Crack(vec2f(cos(4.6), sin(4.6)), 0.1, 0.022, -0.7));
+/** 到最近的裂縫邊緣多遠，正的表示在裂縫裡 */
+fn split(p: vec3f, v: vec2f) -> f32 {
+  let rough = noise(p * vec3f(5.0, 26.0, 26.0)) - 0.5;
+  var gap = -1.0;
+  for (var i = 0; i < 14; i++) {
+    let c = CRACKS[i];
+    let from_end = WOOD.x + p.x * sign(c.long);
+    let t = 1.0 - from_end / abs(c.long);
+    let along = dot(v, c.way);
+    if (t <= 0.0 || along < c.from_r) { continue; }
+    let f = f32(i);
+    let bend = 0.014 * sin(along * 9.0 + f * 2.4) + 0.01 * sin(p.x * 4.0 + f) + 0.005 * sin(along * 31.0 + p.x * 9.0 + f * 5.0) + 0.012 * rough;
+    let across = abs(v.x * c.way.y - v.y * c.way.x + bend);
+    let wide = c.wide * smoothstep(c.from_r, c.from_r + 0.3, along) * sqrt(t) * (0.8 + 0.4 * sin(p.x * 7.0 + f * 3.0) * sin(along * 13.0 + f)) - 0.002;
+    gap = max(gap, wide - across);
+  }
+  return gap;
+}
+/** 第幾圈年輪，小數部分是這一圈長到哪裡 */
+fn rings(p: vec3f, v: vec2f) -> f32 {
+  let r = length(v);
+  // 每一年長的寬度不同，繞一圈也不是正圓
+  return r * (19.0 + 3.0 * noise(vec3f(v / max(r, 1e-3) * 1.3 + 7.0, p.x * 0.5))) + 2.6 * noise(vec3f(r * 5.0, 3.5, 9.5)) + 0.9 * noise(vec3f(r * 15.0, 1.5, 4.5));
+}
+/** 一圈裡顏色深的那一段，每一圈深淺不同 */
+fn late(ring: f32) -> f32 { let f = fract(ring); return smoothstep(0.25, 0.9, f) * (1.0 - smoothstep(0.92, 1.0, f)) * (0.5 + 0.5 * hash(vec3f(floor(ring), 3.0, 1.0))); }
+fn shape_wood(p: vec3f, q: vec2f) -> f32 {
+  let b = abs(p - vec3f(0.0, WOOD.y, 0.0)) - WOOD + 0.014;
+  let block = length(max(b, vec3f(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0) - 0.014;
+  if (block > 0.02) { return block; }
+  let t = timber(p);
+  let worn = 0.0018 * (1.0 - late(rings(p, t.xy))) + 0.0016 * noise(p * vec3f(3.0, 60.0, 60.0)) + 0.012 * noise(p * vec3f(2.0, 5.0, 5.0));
+  return max(block + worn, split(p, t.xy)) * 0.8;
+}
+fn paint_stem(p: vec3f) -> Paint {
+  let s = stalk(p);
+  let foot = exp(-max(p.y - 0.1, 0.0) / 0.075);
+  let deep = smoothstep(0.052, 0.08, s.w - 0.07 * foot);         // 稜上顏色淺，溝裡深
+  let fine = noise(vec3f(s.x * 38.0, p.y * 9.0, s.y * 38.0));
+  let blotch = noise(vec3f(s.x * 4.0, p.y * 12.0, s.y * 4.0) + 3.0);
+  var c = mix(vec3f(0.085, 0.1, 0.035), vec3f(0.4, 0.35, 0.19), clamp(0.75 * deep + 0.55 * (fine - 0.5) + 0.35 * (blotch - 0.3), 0.0, 1.0));
+  c = mix(c, vec3f(0.15, 0.17, 0.05), 0.6 * foot);                // 靠近瓜的地方還是綠的
+  let cut = smoothstep(0.012, 0.0, abs(p.y - 0.33 - 0.22 * p.x)) * smoothstep(0.0, 0.012, s.w - s.z);
+  let core = mix(vec3f(0.42, 0.34, 0.2), vec3f(0.2, 0.14, 0.07), clamp(noise(p * 90.0) * 0.7 + smoothstep(0.03, 0.0, s.z) * 0.6, 0.0, 1.0));
+  return Paint(mix(c, core, cut), 0.7);
+}
+fn paint_wood(p: vec3f) -> Paint {
+  let t = timber(p);
+  let ring = rings(p, t.xy);
+  let end = smoothstep(0.03, 0.01, WOOD.x - abs(p.x));
+  let g = vec3f(p.x, t.yx);
+  let fiber = noise(g * vec3f(3.0, 150.0, 150.0)) - 0.5;
+  let streak = noise(g * vec3f(1.1, 34.0, 34.0)) - 0.5;
+  let stain = noise(p * 1.7 + 5.0) + 0.5 * noise(p * vec3f(1.5, 6.0, 6.0)) - 0.75;
+  let ray = noise(vec3f(normalize(t.xy) * 45.0, length(t.xy) * 5.0)) - 0.5;      // 從樹心往外的細紋，只在端面看得出來
+  var c = mix(vec3f(0.5, 0.32, 0.175), vec3f(0.2, 0.1, 0.045), clamp(late(ring) + 0.4 * fiber + 0.4 * streak + 0.35 * ray * end, 0.0, 1.0));
+  // 樹節的顏色深，外圈有一道黑邊，旁邊的木頭也跟著變深
+  let inside = smoothstep(1.04, 0.94, t.z);
+  c = mix(c, mix(vec3f(0.25, 0.12, 0.055), vec3f(0.13, 0.058, 0.028), smoothstep(0.75, 0.1, t.z) * 0.7 + 0.3 * late(t.z * 3.4) + 0.6 * fiber), inside);
+  c *= (1.0 - 0.6 * smoothstep(0.12, 0.0, abs(t.z - 1.0))) * (1.0 - 0.35 * smoothstep(1.9, 1.0, t.z) * (1.0 - inside));
+  c *= (1.0 + 0.4 * stain) * mix(1.0, 0.88, end);
+  return Paint(c * mix(1.0, 0.35, smoothstep(-0.012, 0.004, split(p, t.xy))), 0.62);
+}
+
+// 南瓜的蒂頭。掃描的貼圖要包住整顆南瓜，蒂頭只分到一點點，看起來是糊的，所以另外做一個蓋上去。
+// 傳回：繞一圈的方向（xy）、離中軸多遠、這個高度的半徑
+fn stalk(p: vec3f) -> vec4f {
+  let v = p.xz - vec2f(0.62, -0.3) * p.y * p.y;                 // 往旁邊彎
+  let r = length(v);
+  let a = atan2(v.y, v.x) + 1.4 * p.y;                          // 稜線微微扭轉
+  let foot = exp(-max(p.y - 0.1, 0.0) / 0.075);                   // 0.1 以下埋在瓜裡
+  let ridge = 0.5 + 0.5 * cos(5.0 * a + 0.5 * sin(2.0 * a));
+  let small = 0.5 + 0.5 * cos(15.0 * a + 1.0);
+  let fiber = noise(vec3f(cos(a) * 14.0, p.y * 7.0, sin(a) * 14.0)) - 0.5;
+  return vec4f(v / max(r, 1e-4), r, (0.062 + 0.062 * foot + 0.1 * p.y * p.y) * (0.86 + (0.2 + 0.36 * foot) * ridge + 0.05 * small) + 0.006 * fiber);
+}
+fn shape_stem(p: vec3f, q: vec2f) -> f32 {
+  let far = max(max(length(p.xz) - 0.3, p.y - 0.45), -p.y);
+  if (far > 0.02) { return far; }
+  let s = stalk(p);
+  let top = p.y - 0.33 - 0.22 * p.x + 0.56 * max(0.05 - s.z, 0.0) - 0.01 * noise(p * 60.0);      // 切口微微斜、中間凹下去
+  return smax(s.z - s.w, top, 0.014) * 0.62;
+}
+fn smax(a: f32, b: f32, k: f32) -> f32 { return -smin(-a, -b, k); }
+
 fn hash(p: vec3f) -> f32 {
   let v = vec3u(vec3i(p) + 4096) * vec3u(73856093u, 19349663u, 83492791u);
   var h = v.x ^ v.y ^ v.z;

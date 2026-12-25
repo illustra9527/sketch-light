@@ -21,10 +21,13 @@ const KINDS = {
   plate: { scale: 1, bound: 0.96, lift: 0.08 },
   knife: { scale: 1, bound: 1.22, lift: 0.08 },
   cloth: { scale: 1, bound: 1.16, lift: 0.471 },
+  pumpkin: { scale: 1.3, bound: 1.035, lift: 0.674 },
+  stem: { scale: 1.3, bound: 0.27, lift: 0.18 },
+  wood: { scale: 1.15, bound: 1.31, lift: 0.58 },
 }
 export type Kind = keyof typeof KINDS
 /** 這幾種是三角形模型，資料在 public/scan/，由 tools/scan.mjs 產生。布是 tools/cloth.mjs 模擬的，其他是真實掃描 */
-const SCANS: Kind[] = ['apple', 'lemon', 'banana', 'pear', 'jug', 'bottle', 'cloth']
+const SCANS: Kind[] = ['apple', 'lemon', 'banana', 'pear', 'jug', 'bottle', 'cloth', 'pumpkin']
 /** 透明的杯子，對應 shapes.wgsl 的 cup_名稱、liquid_名稱 */
 const CUPS: Kind[] = ['goblet', 'tumbler']
 /** 擺放：形狀、左右、前後、轉角（度）、大小、離桌面多高 */
@@ -41,8 +44,8 @@ export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
     襯布組: [['pot', -0.8, -0.85, -38, 1], ['cloth', 1.0596, 0.6664, 0, 2.2096, 0.012], ['plate', 0.8, 0.62, 0, 1, 0.1], ['pear', 0.42, 0.55, 60, 0.47, 0.15], ['apple', 1.22, 0.72, 200, 0.48, 0.15], ['apple', -1.72, 0.6, 40, 0.6], ['knife', -1.22, 1.8, 8, 0.88]],
   } },
   { title: '石膏', items: { 球: one('ball'), 立方體: one('cube', 32), 圓柱: one('cylinder'), 圓錐: one('cone') } },
-  { title: '水果', items: { 蘋果: one('apple'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 285) } },
-  { title: '器物', items: { 蛋: one('egg', 25), 水壺: one('jug', 20), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35), 酒杯: one('goblet'), 水杯: one('tumbler') } },
+  { title: '水果', items: { 蘋果: one('apple'), 梨子: one('pear'), 檸檬: one('lemon', 25), 香蕉: one('banana', 285), 南瓜: [...one('pumpkin'), ['stem', 0.065, 0.0975, 0, 1.3, 1.47]] } },
+  { title: '器物', items: { 蛋: one('egg', 25), 水壺: one('jug', 20), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35), 酒杯: one('goblet'), 水杯: one('tumbler'), 木頭: one('wood', 45) } },
 ]
 
 const kindsIn = (puts: Put[]) => [...new Set(puts.map(([kind]) => kind))]

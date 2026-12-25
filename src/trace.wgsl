@@ -138,10 +138,13 @@ fn normalAt(id: i32, p: vec3f) -> vec3f {
     let f = folds(p.x, p.y);
     return normalize(vec3f(f - folds(p.x + e, p.y), f - folds(p.x, p.y + e), e));
   }
-  let k = vec2f(1.0, -1.0);
-  let w = 0.0015;
-  let i = u32(id);
-  return normalize(k.xyy * gap(i, p + k.xyy * w) + k.yyx * gap(i, p + k.yyx * w) + k.yxy * gap(i, p + k.yxy * w) + k.xxx * gap(i, p + k.xxx * w));
+  // 四個方向各查一次。起點故意寫成編譯時看不出來是 0，編譯器才不會展開成四份，形狀複雜時編譯快很多
+  var n = vec3f(0.0);
+  for (var k = min(i32(s.start), 0); k < 4; k++) {
+    let v = vec3f(f32((k + 3) & 2), f32(k & 2), f32((k & 1) * 2)) - 1.0;
+    n += v * gap(u32(id), p + v * 0.0015);
+  }
+  return normalize(n);
 }
 
 fn surface(id: i32, p: vec3f) -> Paint {

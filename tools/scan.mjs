@@ -5,13 +5,15 @@
 //   --parts=a,b,glass  物件由好幾種材質組成時，用材質名稱的關鍵字列出要哪幾個（最多四個），貼圖會拼成一張。
 //                 計算時不處理透明，所以 glass 會當成深色亮面，並去掉看不到的內壁
 //   --smooth=80   整平的程度；亮面、表面本來就光滑的用大一點，有稜線或皺紋的用小一點
-// 目前的模型都來自 polyhaven.com（CC0），用 2K 版本：
+// 這幾個來自 polyhaven.com（CC0），用 2K 版本：
 //   apple  food_apple_01 --smooth=80
 //   lemon  lemon --lay --smooth=12
 //   banana bananas --mesh=2 --smooth=2
 //   pear   food_pears_asian_01 --mesh=2 --smooth=40
 //   jug    jug_01 --smooth=0
 //   bottle wine_bottles_01 --mesh=0 --parts=seal_cork,ftero_vinea_02,glass --smooth=0
+// 三角形太多的先用 tools/slim.mjs 減量，來源和選項寫在該檔開頭：
+//   pumpkin --smooth=15
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
