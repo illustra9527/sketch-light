@@ -1,12 +1,16 @@
+中文 | [English](README.en.md) | [日本語](README.ja.md)
+
 # 素描光影觀察台
 
 給畫素描的人觀察光影用的網頁：拖動光源，看石膏、水果和靜物的明暗、反光與影子怎麼變。也可以移動視線，練習幾何體的結構和透視。
 
 | | 線上使用 | 光影教學 |
 |---|---|---|
-| 中文 | https://illustra9527.github.io/sketch-light/ | https://illustra9527.github.io/sketch-light/guide/ |
-| English | https://illustra9527.github.io/sketch-light/en/ | https://illustra9527.github.io/sketch-light/en/guide/ |
-| 日本語 | https://illustra9527.github.io/sketch-light/ja/ | https://illustra9527.github.io/sketch-light/ja/guide/ |
+| 中文 | [打開觀察台](https://illustra9527.github.io/sketch-light/) | [看光影教學](https://illustra9527.github.io/sketch-light/guide/) |
+| English | [Open Sketch Light](https://illustra9527.github.io/sketch-light/en/) | [Read the guide](https://illustra9527.github.io/sketch-light/en/guide/) |
+| 日本語 | [デッサン台を開く](https://illustra9527.github.io/sketch-light/ja/) | [ガイドを読む](https://illustra9527.github.io/sketch-light/ja/guide/) |
+
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![WebGPU](https://img.shields.io/badge/WebGPU-005A9C?logo=webgpu&logoColor=white) ![WGSL](https://img.shields.io/badge/WGSL-005A9C?logo=webgpu&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white) ![pnpm](https://img.shields.io/badge/pnpm-F69220?logo=pnpm&logoColor=white) ![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-222222?logo=githubpages&logoColor=white)
 
 ## 指令
 
