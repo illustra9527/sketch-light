@@ -6,6 +6,9 @@ let last = ''
 /** 整組物件在畫面上的範圍：左、上、右、下 */
 export type Box = [number, number, number, number]
 
+/** 換掉疊在畫面上的線 */
+export function overlay(now: string) { if (now !== last) svg.innerHTML = last = now }
+
 export function drawGuides(kind: string, width: number, height: number, box?: Box) {
   const down = (x: number, a: number, b: number) => `M${x.toFixed(1)} ${a.toFixed(1)}V${b.toFixed(1)}`
   const across = (y: number, a: number, b: number) => `M${a.toFixed(1)} ${y.toFixed(1)}H${b.toFixed(1)}`
@@ -26,6 +29,5 @@ export function drawGuides(kind: string, width: number, height: number, box?: Bo
     const ratio = w > h ? `寬 ${(w / h).toFixed(1)}：高 1` : `寬 1：高 ${(h / w).toFixed(1)}`
     text = `<text x="${l.toFixed(1)}" y="${Math.min(b + 21, height - 8).toFixed(1)}">${ratio}</text>`
   }
-  const now = thin + bold ? `<path class="under" d="${thin}${bold}"/><path d="${thin}"/><path class="bold" d="${bold}"/>${text}` : ''
-  if (now !== last) svg.innerHTML = last = now
+  overlay(thin + bold ? `<path class="under" d="${thin}${bold}"/><path d="${thin}"/><path class="bold" d="${bold}"/>${text}` : '')
 }

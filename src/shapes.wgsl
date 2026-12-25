@@ -23,6 +23,11 @@ fn shape_cube(p: vec3f, q: vec2f) -> f32 {
   let v = abs(p - vec3f(0.0, 0.85, 0.0)) - 0.835;
   return length(max(v, vec3f(0.0))) + min(max(v.x, max(v.y, v.z)), 0.0) - 0.015;
 }
+// 長方體
+fn shape_slab(p: vec3f, q: vec2f) -> f32 {
+  let v = abs(p - vec3f(0.0, 0.3, 0.0)) - vec3f(1.085, 0.285, 0.535);
+  return length(max(v, vec3f(0.0))) + min(max(v.x, max(v.y, v.z)), 0.0) - 0.015;
+}
 // 圓柱
 fn shape_cylinder(p: vec3f, q: vec2f) -> f32 {
   return tube(q, 0.75, 0.0, 2.0, 0.015);
@@ -30,6 +35,10 @@ fn shape_cylinder(p: vec3f, q: vec2f) -> f32 {
 // 圓錐
 fn shape_cone(p: vec3f, q: vec2f) -> f32 {
   return max(dot(q - vec2f(0.0, 2.2), vec2f(0.918, 0.3964)), -q.y);
+}
+// 圓錐穿插圓柱：直立的圓錐，中間橫穿一根圓柱
+fn shape_pierced(p: vec3f, q: vec2f) -> f32 {
+  return min(shape_cone(p, q), tube(vec2f(length(vec2f(p.y - 0.72, p.z)), p.x), 0.34, -1.15, 1.15, 0.01));
 }
 // 蛋
 fn shape_egg(p: vec3f, q: vec2f) -> f32 {
@@ -233,6 +242,8 @@ struct Paint { color: vec3f, rough: f32 }
 
 fn paint_ball(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cube(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
+fn paint_slab(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
+fn paint_pierced(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cylinder(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_cone(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }
 fn paint_goblet(p: vec3f) -> Paint { return Paint(vec3f(0.8), 0.0); }

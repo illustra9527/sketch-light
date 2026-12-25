@@ -1,8 +1,9 @@
 import './style.css'
 import './draw'
 import { createTracer, type Scene } from './tracer'
-import { drawGuides, type Box } from './guides'
-import { GROUPS, onlyGlass } from './scenes'
+import { drawGuides, overlay, type Box } from './guides'
+import { aim, boxy, drawForm, STILL } from './form'
+import { FORMS, GROUPS, onlyGlass } from './scenes'
 import { findSpots, FIVE, pickCell, TABLE, TONES, type Spots, type Tones } from './tones'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -12,32 +13,67 @@ const canvas = $<HTMLCanvasElement>('view'), dome = $('dome'), lamp = $('lamp')
 const LOWEST = 8, EDGE = 1 - LOWEST / 90
 const BACK = -4            // 燈不能退到背景布裡
 const at = { x: -0.42, y: 0.26 }
-const scene: Scene = { light: [0, 0, 0], lightSize: 0, beam: 0, near: 0, plaster: false, table: 0, levels: 0, tones: 0, puts: [], spin: 0 }
+const scene: Scene = { light: [0, 0, 0], lightSize: 0, beam: 0, near: 0, plaster: false, table: 0, levels: 0, tones: 0, puts: [], spin: 0, rise: 0, camera: STILL, flat: false, crisp: false }
 let wake = () => {}
 
 const value = (id: string) => $<HTMLInputElement>(id).valueAsNumber
+/** 結構與透視不能調燈，用預設的 */
+const lampValue = (id: string) => forming() ? Number($<HTMLInputElement>(id).defaultValue) : value(id)
 const picked = (name: string) => document.querySelector<HTMLInputElement>(`input[name=${name}]:checked`)!.value
 
 function update() {
   const r = Math.hypot(at.x, at.y)
   if (r > EDGE) { at.x *= EDGE / r; at.y *= EDGE / r }
   const flat = Math.hypot(at.x, at.y), up = (1 - flat) * Math.PI / 2, side = flat ? Math.cos(up) / flat : 0
-  const z = at.y * side, distance = Math.min(value('distance'), z < 0 ? BACK / z : Infinity)
+  const z = at.y * side, distance = Math.min(lampValue('distance'), z < 0 ? BACK / z : Infinity)
   scene.light = [at.x * side * distance, 1 + Math.sin(up) * distance, z * distance]
   scene.near = distance - 0.7
-  scene.lightSize = 0.004 + 1.2 * value('size') ** 2      // 平方讓小燈那一段調得更細
-  scene.beam = value('beam')
+  scene.lightSize = 0.004 + 1.2 * lampValue('size') ** 2      // 平方讓小燈那一段調得更細
+  scene.beam = lampValue('beam')
   scene.spin = value('spin')
-  scene.table = Number(picked('table'))
-  scene.levels = Number(picked('levels'))
-  scene.plaster = picked('color') === 'plaster'
-  const [group, item] = picked('object').split('-').map(Number)
-  scene.puts = Object.values(GROUPS[group].items)[item]
+  document.body.classList.toggle('form', forming())
+  if (forming()) form()
+  else {
+    scene.table = Number(picked('table'))
+    scene.levels = Number(picked('levels'))
+    scene.plaster = picked('color') === 'plaster'
+    scene.rise = 0
+    scene.camera = STILL
+    scene.flat = scene.crisp = false
+    const [group, item] = picked('object').split('-').map(Number)
+    scene.puts = Object.values(GROUPS[group].items)[item]
+  }
   lamp.style.left = `${50 + at.x * 50}%`
   lamp.style.top = `${50 + at.y * 50}%`
   setTones()
   guides()
   wake()
+}
+
+// 結構與透視：石膏白、白桌面，鏡頭可以移動。每一步畫什麼
+const STEPS = [
+  { tones: 0, hint: '先畫看得到的邊，再用虛線補上被擋住的邊，檢查形狀有沒有歪。' },
+  { tones: 3, hint: '照得到光的地方留白，照不到的面和影子塗成同一個灰。' },
+  { tones: 4, hint: '留白、灰面、暗面和影子，只用三個明度。' },
+  { tones: 0, hint: '在三個明度裡加上漸層、反光，影子越靠近物件越深。' },
+]
+/** 直式畫面的分頁蓋在畫布上 */
+const screen = () => ({ w: canvas.clientWidth, h: canvas.clientHeight, top: Math.max(0, document.querySelector('.tabs')!.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top) * Number(matchMedia('(max-aspect-ratio: 1)').matches) })
+const forming = () => picked('mode') === 'form'
+function form() {
+  const step = Number(picked('step')), view = picked('line') === 'view', high = value('high'), near = value('near')
+  scene.table = 1
+  scene.levels = 0
+  scene.plaster = true
+  scene.puts = Object.values(FORMS)[Number(picked('form'))]
+  Object.assign(scene, aim(scene.puts, high, near, view ? 1.35 : 1, screen()))
+  if (step < 4) scene.lightSize = 0.004        // 分塊時影子的邊緣要清楚
+  scene.flat = step < 4
+  scene.crisp = boxy(scene.puts)
+  document.body.dataset.step = String(step)
+  $('hint').textContent = !view ? STEPS[step - 1].hint : scene.crisp ? '平行的邊會往同一個消失點集中，消失點都在視平線上。越靠近，集中得越快。' : '同樣大小的圓，離視平線越近看起來越扁，到了視平線就變成一條線。'
+  $('high-name').textContent = high > 0.12 ? '俯視' : high < -0.12 ? '仰視' : '平視'
+  $('near-name').textContent = near < 5.5 ? '很近' : near < 9 ? '適中' : '遠'
 }
 
 // 五大調。標示：每一調放一個名字；猜題：圈一個地方讓人選，答完才上色。分區由 tracer 算好交給 sorted()
@@ -50,12 +86,12 @@ let cell = -1, right = 0, total = 0, timer = 0
 
 /** 畫面有任何改變都重新出題，圈起來的地方才會和答案相符 */
 function setTones() {
-  const now = picked('tones')
+  const now = forming() ? 'off' : picked('tones')
   if (now !== mode) { right = total = 0; mode = now }
   tags.hidden = mode !== 'show'
   quiz.hidden = mode !== 'quiz'
   ring.hidden = true
-  scene.tones = { off: picked('guide') === 'box' ? 1 : 0, show: 2, quiz: 1 }[mode]!      // 比例線的外框也要用分區的結果
+  scene.tones = forming() ? STEPS[Number(picked('step')) - 1].tones : { off: picked('guide') === 'box' ? 1 : 0, show: 2, quiz: 1 }[mode]!      // 比例線的外框也要用分區的結果
   cell = -1
   if (mode === 'show' && map) label(map)
   if (mode === 'quiz') { ask.textContent = noTones() ? '透明的杯子沒有五大調。換別的物件，或改成石膏白就可以猜題。' : '出題中'; reveal(false); wait() }
@@ -120,8 +156,14 @@ function extent({ thing, width }: Tones): Box | undefined {
   }
   return r ? [l, t, r, b].map((v) => v * scale()) as Box : undefined
 }
-const guides = () => drawGuides(picked('guide'), canvas.clientWidth, canvas.clientHeight, map && extent(map))
-new ResizeObserver(guides).observe(canvas)
+function guides() {
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  if (!forming()) return drawGuides(picked('guide'), w, h, map && extent(map))
+  const line = picked('line') as 'outline' | 'frame' | 'view'
+  // 最後一步是完整的明暗，邊緣靠明暗分出來，不描邊
+  overlay(picked('step') === '4' && line === 'outline' ? '' : drawForm(scene.puts, scene.spin, scene.rise, scene.camera, line, screen(), { horizon: '視平線', vanish: '消失點', outside: '在畫面外' }))
+}
+new ResizeObserver(() => forming() ? update() : guides()).observe(canvas)
 
 /** 名字放在物件的外側，左半邊的往左、右半邊的往右 */
 function label(t: Tones) {
@@ -148,6 +190,7 @@ function label(t: Tones) {
 
 $('objects').innerHTML = GROUPS.map(({ title, items }, g) => `<fieldset><legend>${title}</legend>${Object.keys(items).map((name, i) =>
   `<label><input type="radio" name="object" value="${g}-${i}" ${g + i ? '' : 'checked'}>${name}</label>`).join('')}</fieldset>`).join('')
+$('forms').innerHTML = Object.keys(FORMS).map((name, i) => `<label><input type="radio" name="form" value="${i}" ${i ? '' : 'checked'}>${name}</label>`).join('')
 $('panel').addEventListener('input', (e) => {
   // 剪影沒有明暗，不能同時標五大調；以剛選的為準
   if (picked('levels') === '1' && picked('tones') !== 'off')
@@ -168,9 +211,12 @@ drag(dome, (e) => {
 let last = { x: 0, y: 0 }
 const keep = (e: PointerEvent) => { last = { x: e.clientX, y: e.clientY } }
 drag(canvas, (e) => {
-  const full = Math.min(canvas.clientWidth, canvas.clientHeight) / 2
-  at.x += (e.clientX - last.x) / full
-  at.y += (e.clientY - last.y) / full
+  const full = Math.min(canvas.clientWidth, canvas.clientHeight) / 2, x = (e.clientX - last.x) / full, y = (e.clientY - last.y) / full
+  if (forming()) {        // 結構與透視：左右轉動物件，上下改變視線高低
+    const spin = $<HTMLInputElement>('spin'), high = $<HTMLInputElement>('high')
+    spin.valueAsNumber = (spin.valueAsNumber + x * 90 + 540) % 360 - 180
+    high.valueAsNumber += y
+  } else { at.x += x; at.y += y }
   keep(e)
 }, keep)
 

@@ -122,7 +122,7 @@ fn filtered(o: vec3f, d: vec3f) -> vec3f {
 fn placeOf(pixel: vec2u, t: f32) -> vec3f {
   let b = bent[pixel.y * s.size.x + pixel.x];
   if (b.w >= 0.0) { return b.xyz; }
-  return EYE + sight(vec2f(pixel) + 0.5) * t;
+  return s.eye + sight(vec2f(pixel) + 0.5) * t;
 }
 fn remember(at: u32, v: vec4f) { bent[at] = v; }
 fn sparkle(at: u32) -> f32 { return bent[at].w; }

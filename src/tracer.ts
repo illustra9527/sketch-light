@@ -2,6 +2,7 @@ import traceCode from './trace.wgsl?raw'
 import shapesCode from './shapes.wgsl?raw'
 import { hasGlass, pack, scansIn, shader, type Put } from './scenes'
 import { unpackScan } from './scan'
+import type { Camera } from './form'
 import { sortTones, TONES, type Tones } from './tones'
 
 export interface Scene {
@@ -12,16 +13,20 @@ export interface Scene {
   plaster: boolean
   table: number
   levels: number        // 明度分階：0 不分、3 或 5 階、1 剪影
-  tones: number         // 五大調：0 不用、1 只分區、2 分區並上色
+  tones: number         // 五大調：0 不用、1 只分區、2 分區並上色、3 亮暗兩塊、4 三個明度
   puts: Put[]
   spin: number
+  rise: number          // 整組物件離桌面多高
+  camera: Camera
+  flat: boolean         // 只要分區或線條，不用算精確的明暗
+  crisp: boolean        // 每個面各自一調：只有最正對燈的那一面算亮面
 }
 
 const ENOUGH = 512         // 精確結果累積到這個次數就停止計算，靜置時不耗電
 const READY = 60           // 換場景時，累積到這個次數（精確結果完全淡入）才揭開畫面
 const BUDGET = 12          // 每一輪精確計算希望 GPU 花的毫秒數
 const MAX_PIXELS = 2e6
-const UNIFORM = 64 + 10 * 48
+const UNIFORM = 96 + 10 * 48
 const GRID = [128, 84, 128]
 const CORE = 64            // 掃描模型的 3D 格子每邊幾格
 
@@ -169,7 +174,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     if (!fit()) return
     const { width, height } = canvas
 
-    const wantBake = JSON.stringify([scene.puts, scene.spin, scene.plaster]), wantPrime = wantBake + scene.table
+    const wantBake = JSON.stringify([scene.puts, scene.spin, scene.rise, scene.plaster]), wantPrime = wantBake + scene.table + JSON.stringify(scene.camera)
     const wantLight = JSON.stringify([scene.light, scene.lightSize, scene.beam])
     const run: Pass[] = []
     if (wantBake !== baked) run.push('bake')
@@ -181,8 +186,8 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     const measure = scene.tones > 0 && measured !== wantPrime + wantLight
     if (measure) { run.push('measure'); measured = wantPrime + wantLight }
     const fast = run.length > 0
-    canvas.dataset.samples = String(done)       // 給 tools/shot.mjs 判斷畫面算好了沒
-    const enough = done >= ENOUGH
+    const enough = done >= ENOUGH || scene.flat
+    canvas.dataset.samples = String(enough ? ENOUGH : done)       // 給 tools/shot.mjs 判斷畫面算好了沒
     const view = [scene.levels, scene.tones, sorted].join()
     if (!fast && enough && view === shown) return
     shown = view
@@ -195,7 +200,10 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     uints.set([width, height, done, count], 4)
     floats.set([cos(scene.beam), cos(scene.beam * 0.55), scene.near], 8)
     uints.set([Number(scene.plaster), scene.table, scene.puts.length, scene.levels, scene.tones], 11)
-    pack(scene.puts, scene.spin, floats, uints, 16)
+    const { eye, look, zoom, level } = scene.camera
+    floats.set([...eye, zoom, ...look.map((v, k) => v - eye[k])], 16)
+    uints[23] = Number(level)
+    pack(scene.puts, scene.spin, scene.rise, floats, uints, 24)
     device.queue.writeBuffer(uniform, 0, data)
 
     const encoder = device.createCommandEncoder()
@@ -222,14 +230,14 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
     busy = true
     device.queue.submit([encoder.finish()])
     done += count
-    canvas.dataset.samples = String(done)
+    if (!enough) canvas.dataset.samples = String(done)
     device.queue.onSubmittedWorkDone().then(async () => {
       const ms = performance.now() - from
       if (measure) {
         await read.mapAsync(GPUMapMode.READ)
-        const tones = sortTones(new Uint32Array(read.getMappedRange()).slice(), Math.ceil(width / 4), Math.ceil(height / 4))
+        const tones = sortTones(new Uint32Array(read.getMappedRange()).slice(), Math.ceil(width / 4), Math.ceil(height / 4), scene.crisp)
         read.unmap()
-        device.queue.writeBuffer(zones, 0, new Uint32Array(tones.zone))
+        device.queue.writeBuffer(zones, 0, tones.marks as Uint32Array<ArrayBuffer>)
         sorted++
         on.tones(tones)
       }
@@ -240,7 +248,7 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
         slow = ms > 28 ? slow + 1 : 0
         if (slow > 5 && shrink > 0.5) { shrink *= 0.8; slow = 0 }
       } else if (count) perRound = Math.min(64, Math.max(1, perRound * Math.min(2, Math.max(0.5, BUDGET / ms))))
-      if (loading === loaded && done >= READY) { loading = undefined; on.loading(false) }
+      if (loading === loaded && (done >= READY || scene.flat)) { loading = undefined; on.loading(false) }
       wake()
     }, () => {})
   }

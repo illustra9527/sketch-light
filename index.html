@@ -29,7 +29,7 @@
     "applicationCategory": "EducationalApplication",
     "operatingSystem": "Any",
     "browserRequirements": "需要支援 WebGPU 的瀏覽器：新版 Chrome、Edge、Safari；iOS 26 以上，或 Android 12 以上配 Chrome",
-    "featureList": ["移動光源的方向與距離", "調整燈的大小與照射範圍", "轉動物件", "切換原色與石膏白", "把明暗簡化成 5 階或 3 階", "用剪影練習負空間", "標示五大調並練習辨認", "計時作畫", "疊上格線和比例輔助線", "用網址分享打光", "切換木、白、灰、黑桌面"],
+    "featureList": ["移動光源的方向與距離", "調整燈的大小與照射範圍", "轉動物件", "切換原色與石膏白", "把明暗簡化成 5 階或 3 階", "用剪影練習負空間", "標示五大調並練習辨認", "計時作畫", "疊上格線和比例輔助線", "用網址分享打光", "移動視線高低和遠近，練習一點透視與兩點透視", "依步驟看結構線、亮暗、三個明度到完整光影", "切換木、白、灰、黑桌面"],
     "inLanguage": "zh-Hant-TW",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "TWD" }
@@ -69,48 +69,69 @@
       <p>轉換場景中</p>
     </div>
     <div id="message" class="note" role="alert" hidden><p></p><a href="guide/">看圖文版的光影教學</a></div>
-    <noscript><div class="note"><p>素描光影觀察台可以移動光源，觀察球、立方體、圓柱、圓錐、蘋果、梨子、檸檬、香蕉、南瓜、蛋、水壺、酒瓶、馬克杯、酒杯、水杯、木頭，以及有襯布的靜物組的明暗、反光與影子。使用前請開啟 JavaScript。</p><a href="guide/">看圖文版的光影教學</a></div></noscript>
+    <noscript><div class="note"><p>素描光影觀察台可以移動光源，觀察球、立方體、圓柱、圓錐、蘋果、梨子、檸檬、香蕉、南瓜、蛋、水壺、酒瓶、馬克杯、酒杯、水杯、木頭，以及有襯布的靜物組的明暗、反光與影子，也可以用幾何體練習結構線、視平線和消失點。使用前請開啟 JavaScript。</p><a href="guide/">看圖文版的光影教學</a></div></noscript>
   </main>
   <aside id="panel">
     <header><h1>素描光影觀察台</h1><button id="draw">計時作畫</button><a href="guide/">光影教學</a></header>
-    <div id="objects" role="group" aria-label="物件"></div>
+    <fieldset class="tabs" aria-label="練習">
+      <label><input type="radio" name="mode" value="light" checked>光影</label>
+      <label><input type="radio" name="mode" value="form">結構與透視</label>
+    </fieldset>
+    <div id="objects" class="on-light" role="group" aria-label="物件"></div>
+    <fieldset id="forms" class="on-form" aria-label="物件"></fieldset>
     <div class="place">
       <div id="dome" tabindex="0" role="application" aria-label="光源位置，從上方往下看。用方向鍵移動"><div id="lamp"></div></div>
       <span>你在這一側</span>
     </div>
     <div class="settings">
-      <label class="range">燈的大小<input id="size" type="range" min="0" max="1" step="0.01" value="0.45"></label>
-      <label class="range">照射範圍<input id="beam" type="range" min="12" max="90" step="1" value="58"></label>
-      <label class="range">燈的距離<input id="distance" type="range" min="4" max="8" step="0.05" value="5.5"></label>
+      <label class="range on-form">視線高低<input id="high" type="range" min="-1" max="1" step="0.02" value="0.5"><output id="high-name"></output></label>
+      <label class="range on-form">遠近<input id="near" type="range" min="3.6" max="14" step="0.1" value="7"><output id="near-name"></output></label>
+      <label class="range on-light">燈的大小<input id="size" type="range" min="0" max="1" step="0.01" value="0.45"></label>
+      <label class="range on-light">照射範圍<input id="beam" type="range" min="12" max="90" step="1" value="58"></label>
+      <label class="range on-light">燈的距離<input id="distance" type="range" min="4" max="8" step="0.05" value="5.5"></label>
       <label class="range">轉動物件<input id="spin" type="range" min="-180" max="180" step="1" value="0"></label>
     </div>
     <div class="looks">
-      <fieldset class="segment">
+      <fieldset class="segment steps on-form">
+        <legend>步驟</legend>
+        <label><input type="radio" name="step" value="1" checked>線稿</label>
+        <label><input type="radio" name="step" value="2">分亮暗</label>
+        <label><input type="radio" name="step" value="3">三明度</label>
+        <label><input type="radio" name="step" value="4">完整</label>
+      </fieldset>
+      <p id="hint" class="on-form" aria-live="polite"></p>
+      <fieldset class="segment on-form">
+        <legend>輔助線</legend>
+        <label><input type="radio" name="line" value="outline">不加線</label>
+        <label><input type="radio" name="line" value="frame" checked>結構線</label>
+        <label><input type="radio" name="line" value="view">透視線</label>
+      </fieldset>
+      <fieldset class="segment on-light">
         <legend>顏色</legend>
         <label><input type="radio" name="color" value="real" checked>原色</label>
         <label><input type="radio" name="color" value="plaster">石膏白</label>
       </fieldset>
-      <fieldset class="segment">
+      <fieldset class="segment on-light">
         <legend>桌面</legend>
         <label><input type="radio" name="table" value="0" checked>木</label>
         <label><input type="radio" name="table" value="1">白</label>
         <label><input type="radio" name="table" value="2">灰</label>
         <label><input type="radio" name="table" value="3">黑</label>
       </fieldset>
-      <fieldset class="segment">
+      <fieldset class="segment on-light">
         <legend>明度分階</legend>
         <label><input type="radio" name="levels" value="0" checked>不分</label>
         <label><input type="radio" name="levels" value="5">5 階</label>
         <label><input type="radio" name="levels" value="3">3 階</label>
         <label><input type="radio" name="levels" value="1">剪影</label>
       </fieldset>
-      <fieldset class="segment">
+      <fieldset class="segment on-light">
         <legend>五大調</legend>
         <label><input type="radio" name="tones" value="off" checked>不標示</label>
         <label><input type="radio" name="tones" value="show">標示</label>
         <label><input type="radio" name="tones" value="quiz">猜題</label>
       </fieldset>
-      <fieldset class="segment">
+      <fieldset class="segment on-light">
         <legend>輔助線</legend>
         <label><input type="radio" name="guide" value="off" checked>不加線</label>
         <label><input type="radio" name="guide" value="grid">格子</label>

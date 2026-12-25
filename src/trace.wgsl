@@ -25,7 +25,11 @@ struct Scene {
   table: u32,           // 0 木桌、1 白、2 灰、3 黑
   things: u32,
   levels: u32,          // 明度分階：0 不分、3 或 5 階、1 剪影
-  tones: u32,           // 五大調：0 不用、1 只分區、2 分區並上色
+  tones: u32,           // 五大調：0 不用、1 只分區、2 分區並上色；3 分成亮暗兩塊、4 分成三個明度（結構與透視的步驟）
+  eye: vec3f,           // 鏡頭的位置
+  zoom: f32,            // 視角寬窄
+  ahead: vec3f,         // 畫面正中央看出去的方向
+  level: u32,           // 1 = 鏡頭保持水平，見 form.ts
   thing: array<Thing, 10>,
 }
 @group(0) @binding(0) var<uniform> s: Scene;
@@ -38,7 +42,7 @@ struct Scene {
 @group(0) @binding(5) var<storage, read_write> seen: array<vec4u>;   // 每個像素看到的：距離、法線、顏色與粗糙度、影子與不含細微凹凸的法線
 @group(0) @binding(6) var<storage, read_write> soft: array<vec4f>;   // 低解析度的反光
 @group(0) @binding(13) var<storage, read_write> raw: array<u32>;      // 分五大調要用的資料，見 measure
-@group(0) @binding(14) var<storage, read> zones: array<u32>;          // tones.ts 分好的結果：每一格是第幾調
+@group(0) @binding(14) var<storage, read> zones: array<u32>;          // tones.ts 分好的結果：每一格是第幾調，再往上 10 位元是這個物件多正對燈才算亮面
 
 const TARGET = vec3f(0.0, 1.0, 0.0);  // 燈對準的位置
 const WALL_Z = -5.0;                  // 背景布，皺摺往前凸出最多 FOLD
@@ -50,12 +54,9 @@ const TABLE = 100;
 const WALL = 101;
 const TABLE_FAR = 102;   // 反光用的桌面：只取平均顏色，不算木紋
 
-// 鏡頭離得遠、視角窄，接近肉眼看靜物的比例，物件邊緣不會被拉歪
-const EYE = vec3f(0.0, 3.6, 12.0);
-const LOOK = vec3f(0.0, 1.05, 0.0);
-
 const LOW = vec3f(-2.6, 0.0, -2.6);  // 3D 格子涵蓋的範圍
 const HIGH = vec3f(2.6, 3.3, 2.6);
+const PAPER = 0.93;                   // 分亮暗時留白的地方，和 style.css 的紙同一個顏色
 const GLOSSY = 0.1;                   // 玻璃亮點的粗糙度
 const CELL = 4u;                      // 反光一格涵蓋的像素邊長
 
@@ -178,7 +179,7 @@ fn front(h: Hit, p: vec3f, d: vec3f) -> Front {
 /** 視線最後看到什麼：遇到杯子就穿過去。cup 是最先碰到的杯子，沒有就是 -1 */
 struct Sight { h: Hit, p: vec3f, d: vec3f, keep: vec3f, left: f32, glow: f32, cup: i32 }
 fn see(toward: vec3f, pick: bool) -> Sight {
-  var v = Sight(Hit(0.0, -1), EYE, toward, vec3f(1.0), 1.0, 0.0, -1);
+  var v = Sight(Hit(0.0, -1), s.eye, toward, vec3f(1.0), 1.0, 0.0, -1);
   var far = 0.0;
   for (var k = 0; k < 6; k++) {
     v.h = hit(v.p, v.d);
@@ -288,13 +289,14 @@ fn chance() -> f32 { return f32(random() >> 8u) / 16777216.0; }
 const STEP = array(vec2u(3859688306u, 3468523226u), vec2u(3117001274u, 2801104767u), vec2u(2517223199u, 2262111973u));
 
 // 直式畫面以寬度為準，物件才不會超出手機螢幕
-fn zoom() -> f32 { return 0.4 * max(1.0, 1.05 * f32(s.size.y) / f32(s.size.x)); }
+fn zoom() -> f32 { return s.zoom * max(1.0, 1.05 * f32(s.size.y) / f32(s.size.x)); }
 /** 像素對應的視線方向 */
 fn sight(pixel: vec2f) -> vec3f {
   let p = (pixel - 0.5 * vec2f(s.size)) / f32(s.size.y);
-  let f = normalize(LOOK - EYE);
+  let level = s.level == 1u;
+  let f = s.ahead / length(vec3f(s.ahead.x, select(s.ahead.y, 0.0, level), s.ahead.z));
   let right = normalize(cross(f, vec3f(0.0, 1.0, 0.0)));
-  return normalize(f + zoom() * (p.x * right - p.y * cross(right, f)));
+  return normalize(f + zoom() * (p.x * right - p.y * select(cross(right, f), vec3f(0.0, 1.0, 0.0), level)));
 }
 
 // 原色模式用偏暖的燈、偏冷的環境；石膏模式一律中性，只看明暗
@@ -412,7 +414,7 @@ fn prime(@builtin(global_invocation_id) id: vec3u) {
     let f = front(e.h, e.p, e.d);
     who = u32(select(e.h.id, e.h.id - TABLE + i32(OTHERS), e.h.id >= TABLE));
     let color = mix(CLOTH, f.m.color * e.keep, 0.5 + 0.5 * e.left);        // 杯子表面會反射一點背景布
-    v = vec4u(bitcast<u32>(select(e.h.t, distance(EYE, e.p), clear)), packNormal(f.n), pack4x8unorm(vec4f(sqrt(color), 0.5 * select(f.m.rough, 0.0, clear))), packBroad(f.g) | select(0u, SCAN, f.scan));
+    v = vec4u(bitcast<u32>(select(e.h.t, distance(s.eye, e.p), clear)), packNormal(f.n), pack4x8unorm(vec4f(sqrt(color), 0.5 * select(f.m.rough, 0.0, clear))), packBroad(f.g) | select(0u, SCAN, f.scan));
   }
   if (clear) { who = u32(e.cup); }          // 輪廓算杯子的
   v.w |= who << 4u;
@@ -635,13 +637,21 @@ fn measure(@builtin(global_invocation_id) id: vec3u) {
     else if (how == 2u && facing > 0.05) { how = 3u; }            // 不是背光，是在照射範圍外
     let back = dot(bounced(pixel, p, g), vec3f(0.2126, 0.7152, 0.0722));
     // 面向燈的程度不管遠近，同一個平面才會是同一調
-    let toward = max(dot(g, normalize(s.light - TARGET)), 0.0);
+    let toward = select(max(dot(g, normalize(s.light - TARGET)), 0.0), clamp(slant(v.y), 0.0, 1.0), s.tones > 2u);
     cell = who | (how << 4u) | (u32(toward * 1023.0) << 6u) | (u32(min(back, 1.0) * 65535.0) << 16u);
   }
   raw[id.y * size.x + id.x] = cell;
 }
 
-fn dye(zone: i32, gray: f32) -> vec3f { return mix(vec3f(gray), HUES[zone - 1] * (0.55 + 0.45 * gray), 0.7); }
+/** 分三個明度時面向燈的程度。頂面和側面差不多亮的話，算頂面亮 */
+fn slant(normal: u32) -> f32 {
+  let n = unpackNormal(normal);
+  return dot(n, normalize(s.light - TARGET)) + 0.05 * n.y;
+}
+fn dye(zone: i32, gray: f32) -> vec3f {
+  if (s.tones > 2u) { return vec3f(select(select(0.42, 0.55, s.tones == 3u), select(PAPER, 0.7, s.tones == 4u && zone == 2), zone < 3)); }
+  return mix(vec3f(gray), HUES[zone - 1] * (0.55 + 0.45 * gray), 0.7);
+}
 /** 五大調的顏色 */
 fn tint(pixel: vec2u, gray: f32) -> vec3f {
   let size = vec2i(softSize());
@@ -654,14 +664,23 @@ fn tint(pixel: vec2u, gray: f32) -> vec3f {
   // 物件上由每一格投票，交界才會是平順的曲線
   let home = vec2f(pixel) / f32(CELL) - 0.5;
   var vote: array<f32, 7>;
+  var bar = 0u;
   for (var y = -2; y <= 3; y++) {
     for (var x = -2; x <= 3; x++) {
       let c = clamp(vec2i(floor(home)) + vec2i(x, y), vec2i(0), size - 1);
       let near = softPixel(vec2u(c));
       if (owner(seen[near.y * s.size.x + near.x].w) != who) { continue; }
       let away = vec2f(c) - home;
-      vote[zones[c.y * size.x + c.x]] += exp(-dot(away, away) * 0.3);
+      let cell = zones[c.y * size.x + c.x];
+      vote[cell & 7u] += exp(-dot(away, away) * 0.3);
+      bar = max(bar, cell >> 8u);
     }
+  }
+  // 亮面和灰面的交界每個像素各自比，斜線才不會有鋸齒
+  if (s.tones == 4u) {
+    let lit = vote[1] + vote[2];
+    vote[1] = lit * smoothstep(-0.004, 0.004, slant(v.y) - f32(bar) / 1023.0);
+    vote[2] = lit - vote[1];
   }
   var color = vec3f(0.0);
   var all = 1e-9;
@@ -733,7 +752,7 @@ fn figure(pixel: vec2u) -> f32 {
     x = vec3f((floor(v) + smoothstep(1.0 - edge, 1.0, fract(v)) + 0.5) / n);
     if (s.tones < 2u) { return vec4f(x, 1.0); }
   }
-  if (s.tones == 2u) { x = tint(pixel, x.r); }
+  if (s.tones > 1u) { x = tint(pixel, select(x.r, PAPER, s.tones > 2u)); }
   // 加上不到一階的雜訊，平滑的牆面才不會出現一圈一圈的色階
   let dither = fract(52.9829189 * fract(dot(at.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   return vec4f(x + dither / 255.0, 1.0);

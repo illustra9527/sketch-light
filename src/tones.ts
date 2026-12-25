@@ -15,8 +15,8 @@ export const TABLE = 14               // 物件編號 0～13，14 是桌面、15
 const LIT = 1, AWAY = 2               // 燈照的情形，見 trace.wgsl 的 quick
 const FAINT = 0.036                   // 彈回來的光要超過這個量才看得出反光；房間本身的微光約 0.03
 
-/** 每格 4×4 個像素。zone 是第幾調，thing 是哪個物件，depth 是離這一區的邊緣幾格 */
-export interface Tones { width: number; height: number; zone: Uint8Array; thing: Uint8Array; depth: Float32Array }
+/** 每格 4×4 個像素。zone 是第幾調，thing 是哪個物件，depth 是離這一區的邊緣幾格。marks 是交給 trace.wgsl 的 zones */
+export interface Tones { width: number; height: number; zone: Uint8Array; thing: Uint8Array; depth: Float32Array; marks: Uint32Array }
 
 // 拖動時每一格畫面都要重算，一次約十萬格。下面幾個迴圈刻意不建立陣列、跳過用不到的格子，才不會拖慢
 
@@ -45,6 +45,14 @@ function rank(count: Uint32Array, part: number) {
   return (k + 0.5) / count.length
 }
 
+/** 最亮的那一面。一整面的值都一樣，會集中在同一格；圓角的值很分散，不算 */
+function face(count: Uint32Array) {
+  const all = count.reduce((a, b) => a + b)
+  let k = count.length - 1
+  while (k > 0 && count[k] < 0.04 * all) k--
+  return k / count.length
+}
+
 /** 彈光只用少量光線算，帶有雜訊。和同一片暗面上的鄰居平均幾次，反光的邊界才會平順 */
 function soften(v: Float32Array, cells: number[], raw: Uint32Array, width: number) {
   for (const step of [4, 2, 1, 3]) {
@@ -61,8 +69,9 @@ function soften(v: Float32Array, cells: number[], raw: Uint32Array, width: numbe
   }
 }
 
-/** raw 來自 trace.wgsl 的 measure：低 4 位元是物件，接著 2 位元是燈照的情形，10 位元是面向燈的程度，16 位元是彈光 */
-export function sortTones(raw: Uint32Array, width: number, height: number): Tones {
+/** raw 來自 trace.wgsl 的 measure：低 4 位元是物件，接著 2 位元是燈照的情形，10 位元是面向燈的程度，16 位元是彈光。
+ * crisp：全是平面的物件，最正對燈的那一面整面是亮面，其他照得到的都是灰面 */
+export function sortTones(raw: Uint32Array, width: number, height: number, crisp: boolean): Tones {
   const n = raw.length, zone = new Uint8Array(n), thing = new Uint8Array(n), depth = new Float32Array(n), back = new Float32Array(n)
   const area = new Uint32Array(16), tally = () => Array.from({ length: 16 }, () => new Uint32Array(64)), lit = tally(), dark = tally(), away: number[] = []
   for (let i = 0; i < n; i++) {
@@ -76,7 +85,7 @@ export function sortTones(raw: Uint32Array, width: number, height: number): Tone
   soften(back, away, raw, width)
   for (const i of away) dark[thing[i]][back[i] * 64 | 0]++
   // 都和同一個物件比：接近最正對燈的角度是亮面；暗面裡彈光夠多的是反光。取 97%、95% 的位置，才不會被一兩格決定
-  const bright = lit.map((c) => 0.8 * Math.max(rank(c, 0.97), 0.55)), glow = dark.map((c) => Math.max(0.35 * rank(c, 0.95), FAINT))
+  const bright = lit.map((c) => crisp ? face(c) - 0.02 : 0.8 * Math.max(rank(c, 0.97), 0.55)), glow = dark.map((c) => Math.max(0.35 * rank(c, 0.95), FAINT))
   spread(depth, thing, width)
   for (let i = 0; i < n; i++) {
     const v = raw[i], t = v & 15, how = v >> 4 & 3
@@ -96,7 +105,9 @@ export function sortTones(raw: Uint32Array, width: number, height: number): Tone
     else depth[i] = zone[a] === z && zone[b] === z && zone[c] === z && zone[d] === z && thing[a] === t && thing[b] === t && thing[c] === t && thing[d] === t ? Infinity : 0.5
   }
   spread(depth, thing, width)
-  return { width, height, zone, thing, depth }
+  const marks = new Uint32Array(n)
+  for (let i = 0; i < n; i++) marks[i] = zone[i] | (thing[i] < TABLE ? bright[thing[i]] * 1023 << 8 : 0)
+  return { width, height, zone, thing, depth, marks }
 }
 
 /** 每個物件的每一調，離邊緣最遠的是哪一格 */

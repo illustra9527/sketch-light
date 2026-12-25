@@ -43,7 +43,7 @@ async function tone(page, x, y) {
   }, 'data:image/png;base64,' + png.toString('base64'))
 }
 
-const pick = async (page, name) => { await page.locator('#panel label').getByText(name, { exact: true }).click(); await clean(page); await page.waitForSelector('#curtain:not(.on)', { state: 'attached' }); await page.waitForTimeout(400) }
+const pick = async (page, name) => { await page.locator('#panel label:visible').getByText(name, { exact: true }).click(); await clean(page); await page.waitForSelector('#curtain:not(.on)', { state: 'attached' }); await page.waitForTimeout(400) }
 const slide = (page, id, v) => page.evaluate(([id, v]) => { const i = document.getElementById(id); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })) }, [id, v])
 
 const pc = await open({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
@@ -104,7 +104,7 @@ await light(pc, -0.42, 0.26)
 // 明度分階：畫面應該只剩那幾種灰，而且切換時不用重算
 await pick(pc, '石膏組')
 for (const n of [5, 3]) {
-  await pc.locator('#panel label').getByText(n + ' 階', { exact: true }).click()
+  await pc.locator('#panel label:visible').getByText(n + ' 階', { exact: true }).click()
   await pc.waitForTimeout(200)
   const again = await pc.evaluate(() => Number(document.querySelector('#view').dataset.samples)) < 500
   await pc.locator('#view').screenshot({ path: `${OUT}/明度-${n}階.png` })
@@ -120,7 +120,7 @@ for (const n of [5, 3]) {
 // 剪影：只有黑白兩種灰，水壺把手中間的空隙也要挖空；和五大調不能同時選
 await pick(pc, '水壺')
 await pick(pc, '標示')
-await pc.locator('#panel label').getByText('剪影', { exact: true }).click()
+await pc.locator('#panel label:visible').getByText('剪影', { exact: true }).click()
 await pc.waitForTimeout(300)
 const flat = { 把手中間: await tone(pc, 0.344, 0.5), 壺身: await tone(pc, 0.5, 0.6), 桌面影子: await tone(pc, 0.8, 0.67) }
 await pc.locator('#view').screenshot({ path: `${OUT}/剪影.png` })
@@ -159,7 +159,7 @@ for (const [name, x, y, set] of [['小燈窄光', -0.42, 0.26, { size: 0, beam: 
 // 換場景：連續擷取實際畫出來的小人（不含地板），姿勢要一直變化才算有在走路
 {
   const svg = await pc.locator('#curtain svg').boundingBox(), clip = { x: svg.x, y: svg.y, width: svg.width, height: svg.height * 0.84 }
-  await pc.locator('#panel label').getByText('水果組', { exact: true }).click()
+  await pc.locator('#panel label:visible').getByText('水果組', { exact: true }).click()
   await pc.waitForSelector('#curtain.on')
   const start = Date.now(), poses = new Set()
   let n = 0
@@ -195,11 +195,11 @@ await pick(pc, '靜物組')
 await pick(pc, '酒杯')
 {
   const see = Math.abs(await tone(pc, 0.5, 0.18) - await tone(pc, 0.57, 0.1))
-  await pc.locator('#panel label').getByText('剪影', { exact: true }).click()
+  await pc.locator('#panel label:visible').getByText('剪影', { exact: true }).click()
   await pc.waitForTimeout(300)
   const solid = await tone(pc, 0.5, 0.18)
   await pick(pc, '不分')
-  await pc.locator('#panel label').getByText('猜題', { exact: true }).click()
+  await pc.locator('#panel label:visible').getByText('猜題', { exact: true }).click()
   const quiz = await pc.locator('#quiz p').textContent()
   await pick(pc, '不標示')
   console.log('透明的杯子', { 和背景差: see, 剪影: solid }, quiz, see < 25 && solid > 215 && quiz.includes('透明') ? '通過' : '不通過')
@@ -240,6 +240,34 @@ await pick(pc, '靜物組')
   console.log('計時作畫', start, '→', later, '→', end, /^2:(30:00|29:59)$/.test(start) && /^00:5\d$/.test(later) && end === '時間到' && still && await pc.locator('#panel').isVisible() ? '通過' : '不通過')
 }
 
+// 結構與透視：線和算出來的畫面要對齊。立方體右邊那一面是暗的，左右兩邊應該剛好在兩條直立的線上
+{
+  const at = () => pc.evaluate(() => ['spin', 'high'].map((id) => document.getElementById(id).valueAsNumber).concat(document.querySelector('#lamp').style.left))
+  await pick(pc, '結構與透視')
+  for (const name of ['長方體', '圓柱', '圓錐', '球', '圓錐穿插圓柱', '兩塊木塊', '兩排方塊', '立方體']) { await pick(pc, name); await pick(pc, '透視線'); await pc.locator('main').screenshot({ path: `${OUT}/透視-${name}.png` }) }
+  await pick(pc, '結構線')
+  for (const name of ['完整', '三明度', '分亮暗']) { await pick(pc, name); await pc.locator('main').screenshot({ path: `${OUT}/步驟-${name}.png` }) }
+  const lines = await pc.evaluate(() => {
+    document.querySelector('#guides').style.opacity = 0
+    return document.querySelector('#guides .solid').getAttribute('d').split('M').slice(1).map((l) => l.split('L').map((p) => p.split(' ').map(Number))).filter((l) => Math.abs(l[0][0] - l.at(-1)[0]) < 0.3).map((l) => [l[0][0], ...[l[0][1], l.at(-1)[1]].sort((a, b) => a - b)]).sort((a, b) => a[0] - b[0])
+  })
+  const [, front, side] = lines, y = front[1] + (front[2] - front[1]) * 0.1, png = await pc.locator('#view').screenshot()
+  const run = await pc.evaluate(async ([src, y]) => {
+    document.querySelector('#guides').style.opacity = 1
+    const i = new Image(); i.src = src; await i.decode()
+    const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0)
+    const k = i.width / document.querySelector('#view').clientWidth, d = c.getImageData(0, Math.round(y * k), i.width, 1).data, xs = []
+    for (let x = 0; x < i.width; x++) if (d[x * 4] < 190) xs.push(x / k)
+    return [xs[0], xs.at(-1)]
+  }, ['data:image/png;base64,' + png.toString('base64'), y])
+  const off = Math.max(Math.abs(run[0] - front[0]), Math.abs(run[1] - side[0]))
+  const before = await at(), v = await pc.locator('#view').boundingBox()
+  await pc.mouse.move(v.x + 300, v.y + 300); await pc.mouse.down(); await pc.mouse.move(v.x + 360, v.y + 200, { steps: 5 }); await pc.mouse.up()
+  const after = await at()
+  console.log('結構與透視', lines.length, '條直立的線，和畫面最多差', off.toFixed(1), 'px', off < 4 && lines.length === 3 ? '通過' : '不通過', '拖動', before, '→', after, after[0] > before[0] && after[1] < before[1] && after[2] === before[2] ? '通過' : '不通過')
+  await pick(pc, '光影')
+}
+
 // 拖動中：量幀率與每格的 GPU 時間，並留下拖動中與停手後的同一個畫面對照
 const b = await pc.locator('#view').boundingBox()
 await pc.mouse.move(b.x + 300, b.y + 400)
@@ -267,6 +295,10 @@ for (const [name, width, height] of [['phone', 390, 760], ['tablet', 820, 1100]]
   await m.waitForTimeout(500)
   await m.screenshot({ path: `${OUT}/${name}.png` })
   if (name === 'phone') {
+    await pick(m, '結構與透視')
+    await pick(m, '透視線')
+    await m.screenshot({ path: `${OUT}/phone-透視.png` })
+    await pick(m, '光影')
     const lamp = () => m.evaluate(() => document.querySelector('#lamp').style.left), before = await lamp()
     const cdp = await m.context().newCDPSession(m), touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 300 }] })
     await touch('touchStart', 100)

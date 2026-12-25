@@ -2,11 +2,13 @@ import scanCode from './scan.wgsl?raw'
 import glassCode from './glass.wgsl?raw'
 
 /** 形狀：對應 shapes.wgsl 的 shape_名稱、paint_名稱。scale 是單獨擺放時的大小，bound／lift 是包住它的球的半徑與高度 */
-const KINDS = {
+export const KINDS = {
   ball: { scale: 1, bound: 1.01, lift: 1 },
   cube: { scale: 1, bound: 1.49, lift: 0.85 },
   cylinder: { scale: 1, bound: 1.27, lift: 1 },
   cone: { scale: 1.1, bound: 1.34, lift: 0.9 },
+  slab: { scale: 1.25, bound: 1.28, lift: 0.3 },
+  pierced: { scale: 1.1, bound: 1.34, lift: 0.9 },
   apple: { scale: 1.1, bound: 1.05, lift: 0.874 },
   pear: { scale: 0.95, bound: 1.69, lift: 1.59 },
   lemon: { scale: 1.2, bound: 1.05, lift: 0.72 },
@@ -48,6 +50,18 @@ export const GROUPS: { title: string; items: Record<string, Put[]> }[] = [
   { title: '器物', items: { 蛋: one('egg', 25), 水壺: one('jug', 20), 酒瓶: one('bottle', 15), 馬克杯: one('mug', 35), 酒杯: one('goblet'), 水杯: one('tumbler'), 木頭: one('wood', 45) } },
 ]
 
+/** 結構與透視用的物件，線的畫法在 form.ts。同樣只能加在最後面 */
+export const FORMS: Record<string, Put[]> = {
+  立方體: one('cube', 35),
+  長方體: one('slab', 30),
+  圓柱: one('cylinder'),
+  圓錐: one('cone'),
+  球: one('ball'),
+  圓錐穿插圓柱: one('pierced', 25),
+  兩塊木塊: [['slab', 0, 0, 28, 1.1], ['slab', 0.1, 0.05, -40, 1.1, 0.66]],
+  兩排方塊: [-1.2, 1.2].flatMap((x) => [1.5, 0, -1.5].map((z): Put => ['cube', x, z, 0, 0.5])),
+}
+
 const kindsIn = (puts: Put[]) => [...new Set(puts.map(([kind]) => kind))]
 
 /** 這組物件用到的掃描模型，順序就是 scan.wgsl 的 slot */
@@ -67,7 +81,7 @@ var<private> gleam: vec4f;
 fn glassAt(i: u32) -> bool { return false; }
 fn through(i: u32, start: vec3f, toward: vec3f, pick: bool, whole: bool) -> Way { return Way(start, toward, vec3f(1.0), 1.0, 0.0); }
 fn filtered(o: vec3f, d: vec3f) -> vec3f { return vec3f(1.0); }
-fn placeOf(pixel: vec2u, t: f32) -> vec3f { return EYE + sight(vec2f(pixel) + 0.5) * t; }
+fn placeOf(pixel: vec2u, t: f32) -> vec3f { return s.eye + sight(vec2f(pixel) + 0.5) * t; }
 fn remember(at: u32, v: vec4f) {}
 fn sparkle(at: u32) -> f32 { return -1.0; }
 `
@@ -95,12 +109,12 @@ fn shape(kind: u32, p: vec3f, q: vec2f) -> f32 {\n  ${pick((k) => slot(k) >= 0 ?
 fn paint(kind: u32, p: vec3f) -> Paint {\n  ${pick((k) => slot(k) >= 0 ? `Paint(coreLook(${slot(k)}, p).rgb, 0.0)` : `paint_${k}(p)`)}\n}\n`
 }
 
-/** 把整組物件繞中心轉 spin 度，寫成 trace.wgsl 的 Thing 陣列（每個 48 位元組） */
-export function pack(puts: Put[], spin: number, floats: Float32Array, uints: Uint32Array, from: number) {
+/** 把整組物件繞中心轉 spin 度、抬高 rise，寫成 trace.wgsl 的 Thing 陣列（每個 48 位元組） */
+export function pack(puts: Put[], spin: number, rise: number, floats: Float32Array, uints: Uint32Array, from: number) {
   const s = spin * Math.PI / 180, kinds = kindsIn(puts)
   puts.forEach(([kind, x, z, turn, scale, y = 0], i) => {
     const a = turn * Math.PI / 180 + s, k = KINDS[kind], n = from + i * 12
-    floats.set([x * Math.cos(s) + z * Math.sin(s), y, z * Math.cos(s) - x * Math.sin(s), scale, Math.cos(a), Math.sin(a), k.bound * scale, k.lift * scale], n)
+    floats.set([x * Math.cos(s) + z * Math.sin(s), y + rise, z * Math.cos(s) - x * Math.sin(s), scale, Math.cos(a), Math.sin(a), k.bound * scale, k.lift * scale], n)
     uints[n + 8] = kinds.indexOf(kind)
   })
 }
