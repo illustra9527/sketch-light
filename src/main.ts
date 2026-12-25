@@ -231,8 +231,9 @@ share.addEventListener('click', async () => {
   // 手機開系統的分享選單，可以直接傳到 LINE；電腦複製網址
   if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ title: document.title, url }).catch(() => {})
   try { await navigator.clipboard.writeText(url) } catch { prompt('複製這個網址', url); return }
-  share.textContent = '已複製網址'
-  setTimeout(() => { share.textContent = '分享打光' }, 2000)
+  const name = share.firstElementChild!
+  name.textContent = '已複製網址'
+  setTimeout(() => { name.textContent = '分享打光' }, 2000)
 })
 
 restore()

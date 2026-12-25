@@ -50,16 +50,21 @@ function ring() {
   }
 }
 
+// 自訂時間：拉桿和數字框是同一個值，不在 1～150 之間時瀏覽器會擋下來
+const slide = $<HTMLInputElement>('slide'), minutes = $<HTMLInputElement>('minutes'), begin = $<HTMLButtonElement>('begin')
+slide.addEventListener('input', () => { begin.value = minutes.value = slide.value })
+minutes.addEventListener('input', () => { begin.value = slide.value = minutes.value })
+
 $('draw').addEventListener('click', () => { ask.returnValue = ''; ask.showModal() })
 ask.addEventListener('close', () => {
-  const minutes = Number(ask.returnValue)
-  if (!minutes) return
+  const chosen = Number(ask.returnValue)
+  if (!chosen) return
   sound ??= new AudioContext()        // 要在按下按鈕時建立，瀏覽器才准之後出聲
   if (document.querySelector('[name=tones][value=quiz]:checked')) document.querySelector<HTMLInputElement>('[name=tones][value=off]')!.click()
   document.body.classList.add('drawing')
   clock.classList.remove('over')
   hold.hidden = false
-  left = minutes * 60_000
+  left = chosen * 60_000
   since = 0
   run(true)
   stayAwake()

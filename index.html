@@ -116,16 +116,21 @@
         <label><input type="radio" name="guide" value="grid">格子</label>
         <label><input type="radio" name="guide" value="box">比例</label>
       </fieldset>
-      <button id="share" aria-live="polite">分享打光</button>
+      <button id="share" aria-live="polite"><span>分享打光</span><small>分享目前的設定</small></button>
     </div>
   </aside>
   <dialog id="timer" aria-labelledby="timer-title">
     <form method="dialog">
       <h2 id="timer-title">計時作畫</h2>
       <p>開始後會固定目前的打光、收起面板，螢幕不會自動關閉。時間到會響三聲。</p>
-      <button value="5">5 分</button><button value="15">15 分</button><button value="30">30 分</button><button value="60">60 分</button>
-      <button value="150">150 分（術科考試的時間）</button>
-      <button value="">取消</button>
+      <button value="5">5 分</button><button value="15">15 分</button><button value="30">30 分</button><button value="60">60 分</button><button value="150">150 分</button>
+    </form>
+    <form method="dialog" class="custom">
+      <label for="slide">自訂</label>
+      <input id="slide" type="range" min="1" max="150" value="20" aria-label="用拉桿選分鐘">
+      <input id="minutes" type="number" inputmode="numeric" min="1" max="150" step="1" value="20" required aria-label="輸入分鐘，1 到 150">分
+      <button id="begin" value="20">開始</button>
+      <button value="" formnovalidate>取消</button>
     </form>
   </dialog>
   <script type="module" src="/src/main.ts"></script>

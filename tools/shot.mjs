@@ -224,6 +224,19 @@ await pick(pc, '靜物組')
   const end = await text()
   await pc.locator('#stop').click()
   await pc.evaluate(() => { Date.now = window.__now })
+  // 自訂分鐘：拉桿和數字框同步，超出 1～150 不能開始
+  await pc.locator('#draw').click()
+  await pc.locator('#slide').fill('47')
+  const same = await pc.locator('#minutes').inputValue() === '47'
+  await pc.locator('#minutes').fill('151')
+  await pc.locator('#begin').click()
+  const stopped = await pc.locator('#timer').evaluate((d) => d.open)
+  await pc.locator('#minutes').fill('7')
+  await pc.locator('#minutes').press('Enter')
+  await pc.waitForSelector('.drawing')
+  const own = await text()
+  await pc.locator('#stop').click()
+  console.log('自訂時間', own, same && stopped && /^0(7:00|6:59)$/.test(own) ? '通過' : '不通過')
   console.log('計時作畫', start, '→', later, '→', end, /^2:(30:00|29:59)$/.test(start) && /^00:5\d$/.test(later) && end === '時間到' && still && await pc.locator('#panel').isVisible() ? '通過' : '不通過')
 }
 
