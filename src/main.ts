@@ -5,6 +5,7 @@ import { drawGuides, overlay, type Box } from './guides'
 import { aim, boxy, drawForm, STILL } from './form'
 import { FORMS, GROUPS, onlyGlass } from './scenes'
 import { findSpots, FIVE, pickCell, TABLE, TONES, type Spots, type Tones } from './tones'
+import { t } from './words'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = $<HTMLCanvasElement>('view'), dome = $('dome'), lamp = $('lamp')
@@ -52,10 +53,10 @@ function update() {
 
 // 結構與透視：石膏白、白桌面，鏡頭可以移動。每一步畫什麼
 const STEPS = [
-  { tones: 0, hint: '先畫看得到的邊，再用虛線補上被擋住的邊，檢查形狀有沒有歪。' },
-  { tones: 3, hint: '照得到光的地方留白，照不到的面和影子塗成同一個灰。' },
-  { tones: 4, hint: '留白、灰面、暗面和影子，只用三個明度。' },
-  { tones: 0, hint: '在三個明度裡加上漸層、反光，影子越靠近物件越深。' },
+  { tones: 0, hint: t('先畫看得到的邊，再用虛線補上被擋住的邊，檢查形狀有沒有歪。') },
+  { tones: 3, hint: t('照得到光的地方留白，照不到的面和影子塗成同一個灰。') },
+  { tones: 4, hint: t('留白、灰面、暗面和影子，只用三個明度。') },
+  { tones: 0, hint: t('在三個明度裡加上漸層、反光，影子越靠近物件越深。') },
 ]
 /** 直式畫面的分頁蓋在畫布上 */
 const screen = () => ({ w: canvas.clientWidth, h: canvas.clientHeight, top: Math.max(0, document.querySelector('.tabs')!.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top) * Number(matchMedia('(max-aspect-ratio: 1)').matches) })
@@ -71,9 +72,9 @@ function form() {
   scene.flat = step < 4
   scene.crisp = boxy(scene.puts)
   document.body.dataset.step = String(step)
-  $('hint').textContent = !view ? STEPS[step - 1].hint : scene.crisp ? '平行的邊會往同一個消失點集中，消失點都在視平線上。越靠近，集中得越快。' : '同樣大小的圓，離視平線越近看起來越扁，到了視平線就變成一條線。'
-  $('high-name').textContent = high > 0.12 ? '俯視' : high < -0.12 ? '仰視' : '平視'
-  $('near-name').textContent = near < 5.5 ? '很近' : near < 9 ? '適中' : '遠'
+  $('hint').textContent = !view ? STEPS[step - 1].hint : scene.crisp ? t('平行的邊會往同一個消失點集中，消失點都在視平線上。越靠近，集中得越快。') : t('同樣大小的圓，離視平線越近看起來越扁，到了視平線就變成一條線。')
+  $('high-name').textContent = high > 0.12 ? t('俯視') : high < -0.12 ? t('仰視') : t('平視')
+  $('near-name').textContent = near < 5.5 ? t('很近') : near < 9 ? t('適中') : t('遠')
 }
 
 // 五大調。標示：每一調放一個名字；猜題：圈一個地方讓人選，答完才上色。分區由 tracer 算好交給 sorted()
@@ -94,7 +95,7 @@ function setTones() {
   scene.tones = forming() ? STEPS[Number(picked('step')) - 1].tones : { off: picked('guide') === 'box' ? 1 : 0, show: 2, quiz: 1 }[mode]!      // 比例線的外框也要用分區的結果
   cell = -1
   if (mode === 'show' && map) label(map)
-  if (mode === 'quiz') { ask.textContent = noTones() ? '透明的杯子沒有五大調。換別的物件，或改成石膏白就可以猜題。' : '出題中'; reveal(false); wait() }
+  if (mode === 'quiz') { ask.textContent = noTones() ? t('透明的杯子沒有五大調。換別的物件，或改成石膏白就可以猜題。') : t('出題中'); reveal(false); wait() }
 }
 const noTones = () => !scene.plaster && onlyGlass(scene.puts)
 /** 停手一下才出題 */
@@ -102,7 +103,7 @@ const wait = () => { clearTimeout(timer); timer = window.setTimeout(pose, 300) }
 function reveal(yes: boolean) {
   next.hidden = !yes
   score.hidden = yes
-  score.textContent = total ? `答對 ${right}／${total}` : ''
+  score.textContent = total ? t('答對 {0}／{1}', right, total) : ''
   for (const b of choices) { b.disabled = yes || cell < 0; if (!yes) b.className = '' }
 }
 const scale = () => 4 * canvas.clientWidth / canvas.width       // 一格在畫面上有多大
@@ -115,14 +116,14 @@ function pose() {
   if (cell < 0) return
   put(ring, spot(cell))
   ring.hidden = false
-  ask.textContent = '圈起來的是哪一個？'
+  ask.textContent = t('圈起來的是哪一個？')
   reveal(false)
 }
 choices.forEach((b, i) => b.addEventListener('click', () => {
   const k = map!.zone[cell] - 1, yes = i === k
   total++
   if (yes) right++
-  ask.textContent = `${yes ? '對' : '不對'}，是${FIVE[k].name}：${FIVE[k].why}`
+  ask.textContent = t(yes ? '對，是{0}：{1}' : '不對，是{0}：{1}', FIVE[k].name, FIVE[k].why)
   if (!yes) b.className = 'no'
   choices[k].className = 'yes'
   reveal(true)
@@ -161,7 +162,7 @@ function guides() {
   if (!forming()) return drawGuides(picked('guide'), w, h, map && extent(map))
   const line = picked('line') as 'outline' | 'frame' | 'view'
   // 最後一步是完整的明暗，邊緣靠明暗分出來，不描邊
-  overlay(picked('step') === '4' && line === 'outline' ? '' : drawForm(scene.puts, scene.spin, scene.rise, scene.camera, line, screen(), { horizon: '視平線', vanish: '消失點', outside: '在畫面外' }))
+  overlay(picked('step') === '4' && line === 'outline' ? '' : drawForm(scene.puts, scene.spin, scene.rise, scene.camera, line, screen(), { horizon: t('視平線'), vanish: t('消失點'), outside: t('在畫面外') }))
 }
 new ResizeObserver(() => forming() ? update() : guides()).observe(canvas)
 
@@ -188,9 +189,9 @@ function label(t: Tones) {
   })
 }
 
-$('objects').innerHTML = GROUPS.map(({ title, items }, g) => `<fieldset><legend>${title}</legend>${Object.keys(items).map((name, i) =>
-  `<label><input type="radio" name="object" value="${g}-${i}" ${g + i ? '' : 'checked'}>${name}</label>`).join('')}</fieldset>`).join('')
-$('forms').innerHTML = Object.keys(FORMS).map((name, i) => `<label><input type="radio" name="form" value="${i}" ${i ? '' : 'checked'}>${name}</label>`).join('')
+$('objects').innerHTML = GROUPS.map(({ title, items }, g) => `<fieldset><legend>${t(title)}</legend>${Object.keys(items).map((name, i) =>
+  `<label><input type="radio" name="object" value="${g}-${i}" ${g + i ? '' : 'checked'}>${t(name)}</label>`).join('')}</fieldset>`).join('')
+$('forms').innerHTML = Object.keys(FORMS).map((name, i) => `<label><input type="radio" name="form" value="${i}" ${i ? '' : 'checked'}>${t(name)}</label>`).join('')
 $('panel').addEventListener('input', (e) => {
   // 剪影沒有明暗，不能同時標五大調；以剛選的為準
   if (picked('levels') === '1' && picked('tones') !== 'off')
@@ -250,7 +251,7 @@ function loading(yes: boolean) {
   } else lifting = window.setTimeout(() => curtain.classList.remove('on'), Math.max(0, (curtain.classList.contains('ya') ? 2200 : 900) - (performance.now() - since)))
 }
 const say = (text: string) => { $('message').firstElementChild!.textContent = text; $('message').hidden = false; loading(false) }
-const fail = (e: unknown) => { console.error(e); say('畫面計算中斷了，請重新整理頁面。') }
+const fail = (e: unknown) => { console.error(e); say(t('畫面計算中斷了，請重新整理頁面。')) }
 
 // 用網址分享打光：燈的位置加上面板每一項的設定，都寫在 # 後面
 const inputs = () => [...$('panel').querySelectorAll('input')]
@@ -270,19 +271,21 @@ function restore() {
   update()
 }
 addEventListener('hashchange', restore)
+// 換語言時帶著目前的設定
+document.querySelector('.langs')!.addEventListener('click', (e) => { if (e.target instanceof HTMLAnchorElement) e.target.hash = new URL(link()).hash })
 
 const share = $('share')
 share.addEventListener('click', async () => {
   const url = link()
   // 手機開系統的分享選單，可以直接傳到 LINE；電腦複製網址
   if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ title: document.title, url }).catch(() => {})
-  try { await navigator.clipboard.writeText(url) } catch { prompt('複製這個網址', url); return }
+  try { await navigator.clipboard.writeText(url) } catch { prompt(t('複製這個網址'), url); return }
   const name = share.firstElementChild!
-  name.textContent = '已複製網址'
-  setTimeout(() => { name.textContent = '分享打光' }, 2000)
+  name.textContent = t('已複製網址')
+  setTimeout(() => { name.textContent = t('分享打光') }, 2000)
 })
 
 restore()
 const tracer = await createTracer(canvas, scene, { loading, tones: sorted, fail }).catch((e) => { console.error(e); return null })
 if (tracer) wake = tracer.wake
-else say('這個瀏覽器無法顯示。請改用新版 Chrome、Edge 或 Safari；iPhone、iPad 需要 iOS 26 以上，Android 需要 Android 12 以上並使用 Chrome。')
+else say(t('這個瀏覽器無法顯示。請改用新版 Chrome、Edge 或 Safari；iPhone、iPad 需要 iOS 26 以上，Android 需要 Android 12 以上並使用 Chrome。'))

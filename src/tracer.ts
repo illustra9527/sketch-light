@@ -3,6 +3,7 @@ import shapesCode from './shapes.wgsl?raw'
 import { hasGlass, pack, scansIn, shader, type Put } from './scenes'
 import { unpackScan } from './scan'
 import type { Camera } from './form'
+import { root } from './words'
 import { sortTones, TONES, type Tones } from './tones'
 
 export interface Scene {
@@ -72,8 +73,8 @@ export async function createTracer(canvas: HTMLCanvasElement, scene: Scene, on: 
   }
   /** 下載掃描模型；資料和貼圖放上顯示卡是 upload() */
   const fetchScan = async (name: string, color: string) => ({
-    model: await get(`scan/${name}.bin`).then((r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).then(unpackScan),
-    pictures: await Promise.all([color, 'normal', 'rough'].map((what) => picture(`scan/${name}-${what}.webp`))),
+    model: await get(`${root}scan/${name}.bin`).then((r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).then(unpackScan),
+    pictures: await Promise.all([color, 'normal', 'rough'].map((what) => picture(`${root}scan/${name}-${what}.webp`))),
   })
   /** 幾個模型接在一起：最前面每個模型一格，寫著它從第幾格開始（一格 16 位元組） */
   function upload(models: Awaited<ReturnType<typeof fetchScan>>[]) {

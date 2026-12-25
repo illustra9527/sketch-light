@@ -1,13 +1,15 @@
 // 把畫面分成五大調。依「光怎麼照到」來分，不是看亮度，所以深色的東西也分得對
 
+import { t } from './words'
+
 /** 順序就是編號（1 起算，0 是不屬於任何一調）。最後的暗面不在五大調裡，標的是暗面中沒有反光的部分 */
 export const TONES = [
-  { name: '亮面', hue: '#f2d64b', why: '正對著燈，最亮。' },
-  { name: '灰面', hue: '#63c48f', why: '光斜斜照過來，慢慢變暗。' },
-  { name: '明暗交界線', hue: '#ff7d5e', why: '緊貼亮部、剛好照不到燈，通常最暗。' },
-  { name: '反光', hue: '#6fc0f5', why: '照不到燈，但被旁邊彈回來的光照亮。' },
-  { name: '投影', hue: '#c49af0', why: '燈被擋住，影子落在這裡。' },
-  { name: '暗面', hue: '#a8a8a8', why: '' },
+  { name: t('亮面'), hue: '#f2d64b', why: t('正對著燈，最亮。') },
+  { name: t('灰面'), hue: '#63c48f', why: t('光斜斜照過來，慢慢變暗。') },
+  { name: t('明暗交界線'), hue: '#ff7d5e', why: t('緊貼亮部、剛好照不到燈，通常最暗。') },
+  { name: t('反光'), hue: '#6fc0f5', why: t('照不到燈，但被旁邊彈回來的光照亮。') },
+  { name: t('投影'), hue: '#c49af0', why: t('燈被擋住，影子落在這裡。') },
+  { name: t('暗面'), hue: '#a8a8a8', why: '' },
 ]
 export const FIVE = TONES.slice(0, 5)
 const [LIGHT, HALF, EDGE, BOUNCE, CAST, DARK] = [1, 2, 3, 4, 5, 6]

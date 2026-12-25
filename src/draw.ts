@@ -1,4 +1,6 @@
 // 計時作畫：固定打光、收起面板，只留畫面和倒數
+import { t } from './words'
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const ask = $<HTMLDialogElement>('timer'), clock = $('clock'), time = clock.querySelector('b')!, hold = $('hold')
 
@@ -19,7 +21,7 @@ async function stayAwake() {
 
 function show() {
   const s = Math.ceil(rest() / 1000), two = (n: number) => String(n).padStart(2, '0'), hours = Math.floor(s / 3600)
-  time.textContent = s ? `${hours ? hours + ':' : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : '時間到'
+  time.textContent = s ? `${hours ? hours + ':' : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : t('時間到')
   if (s) return
   clearInterval(tick)
   hold.hidden = true
@@ -31,7 +33,7 @@ function run(yes: boolean) {
   since = yes ? Date.now() : 0
   clearInterval(tick)
   if (yes) tick = window.setInterval(show, 250)
-  hold.textContent = yes ? '暫停' : '繼續'
+  hold.textContent = yes ? t('暫停') : t('繼續')
   show()
 }
 /** 三聲短音 */

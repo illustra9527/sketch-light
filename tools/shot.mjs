@@ -9,9 +9,9 @@ const OUT = 'tools/shots'
 mkdirSync(OUT, { recursive: true })
 // 測建置後的版本，才會和使用者看到的一樣（壓縮可能改變行為）。輸出到暫存位置，不影響 dist
 const DIST = 'node_modules/.shot'
-await build({ base: './', logLevel: 'error', build: { outDir: DIST, emptyOutDir: true } })
-const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css' }
-const server = createServer((q, a) => { const f = q.url === '/' ? '/index.html' : q.url; a.setHeader('content-type', TYPES[f.split('.').pop()] ?? 'text/plain'); a.end(readFileSync(DIST + f)) })
+await build({ logLevel: 'error', build: { outDir: DIST, emptyOutDir: true } })
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp' }
+const server = createServer((q, a) => { const f = q.url.replace(/\?.*/, '').replace(/\/$/, '/index.html'); a.setHeader('content-type', TYPES[f.split('.').pop()] ?? 'text/plain'); a.end(readFileSync(DIST + f)) })
 await new Promise((done) => server.listen(0, done))
 const url = `http://localhost:${server.address().port}/`
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })
@@ -128,10 +128,10 @@ const alone = await pc.evaluate(() => document.querySelector('[name=tones]:check
 console.log('剪影', flat, flat['把手中間'] < 40 && flat['桌面影子'] < 40 && flat['壺身'] > 215 && alone ? '通過' : '不通過')
 // 比例線：外框要貼著剪影的邊緣，差不到一格（4 個像素）
 await pick(pc, '比例')
-const frame = await pc.evaluate(() => { const b = document.querySelector('#guides .bold').getBBox(); document.querySelector('#guides').style.opacity = 0; return [b.x, b.y, b.x + b.width, b.y + b.height] })
+const frame = await pc.evaluate(() => { const b = document.querySelector('#guides .bold').getBBox(); for (const o of document.querySelectorAll('#guides, .langs')) o.style.opacity = 0; return [b.x, b.y, b.x + b.width, b.y + b.height] })
 const bare = await pc.locator('#view').screenshot()
 const edges = await pc.evaluate(async (src) => {
-  document.querySelector('#guides').style.opacity = 1
+  for (const o of document.querySelectorAll('#guides, .langs')) o.style.opacity = ''
   const i = new Image(); i.src = src; await i.decode()
   const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0)
   const d = c.getImageData(0, 0, i.width, i.height).data, k = i.width / document.querySelector('#view').clientWidth, e = [Infinity, Infinity, 0, 0]
@@ -308,6 +308,33 @@ for (const [name, width, height] of [['phone', 390, 760], ['tablet', 820, 1100]]
     console.log('手指拖動', before, '→', after, before !== after ? '通過' : '不通過')
   }
   await m.close()
+}
+
+// 英文和日文：每個檔案都下載得到、不需要捲動或超出面板、英文版沒有漏翻的中文；切換語言時設定要留著
+for (const [lang, other] of [['en', '日本語'], ['ja', 'English']]) {
+  const lost = [], left = new Set()
+  let tight = true
+  for (const [name, options] of [['pc', { viewport: { width: 1280, height: 800 } }], ['phone', { viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true }]]) {
+    const p = await open(options)
+    p.on('response', (r) => r.status() >= 400 && lost.push(r.url()))
+    for (const mode of ['tones=show', 'tones=quiz&color=plaster', 'mode=form&line=view&step=3']) {
+      await p.goto(`${url}${lang}/?${mode.length}#${mode}`)
+      await clean(p)
+      await p.waitForTimeout(1500)
+      await p.screenshot({ path: `${OUT}/${lang}-${name}-${mode.split('=')[1].split('&')[0]}.png` })
+      tight &&= await p.evaluate(() => { const a = document.querySelector('#panel'); return a.scrollWidth <= a.clientWidth && a.scrollHeight <= a.clientHeight })
+      if (lang === 'en') for (const t of await p.evaluate(() => { const c = document.body.cloneNode(true); for (const e of c.querySelectorAll('.langs, script')) e.remove(); return c.textContent.match(/[一-鿿]+/g) ?? [] })) left.add(t)
+    }
+    if (name === 'pc') {
+      await p.locator('.langs a').getByText(other, { exact: true }).click()
+      await p.waitForFunction((was) => document.documentElement.lang !== was && document.querySelector('[name=mode]:checked')?.value === 'form', lang, { timeout: 5000 }).catch(() => lost.push('切換語言沒有帶著設定'))
+    }
+    await p.goto(`${url}${lang}/guide/`)
+    await p.evaluate(() => Promise.all([...document.images].map((i) => { i.loading = 'eager'; return i.decode() })))
+    await p.screenshot({ path: `${OUT}/${lang}-${name}-guide.png` })
+    await p.close()
+  }
+  console.log(lang, '找不到的檔案', lost, '漏翻', [...left], '面板', tight ? '沒有超出' : '超出', !lost.length && !left.size && tight ? '通過' : '不通過')
 }
 
 // 沒有 WebGPU 的瀏覽器應該看到說明

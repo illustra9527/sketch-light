@@ -1,4 +1,5 @@
 :root { color-scheme: dark; font: 15px/1.5 system-ui, 'PingFang TC', 'Noto Sans TC', sans-serif; color: #e4e4e4; background: #2b2b2b }
+:root:lang(ja) { font-family: system-ui, 'Hiragino Sans', 'Noto Sans JP', sans-serif }
 * { box-sizing: border-box }
 body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 1fr 324px; overflow: hidden }
 main { position: relative; min-width: 0; min-height: 0 }
@@ -7,6 +8,12 @@ main { position: relative; min-width: 0; min-height: 0 }
 .note { position: absolute; inset: 0; margin: auto; width: min(26em, 86%); height: fit-content; padding: 20px; background: #1d1d1d; border-radius: 8px }
 .note p { margin: 0 0 10px }
 a { color: #ffd873 }
+
+.langs { position: absolute; z-index: 1; top: 12px; right: 14px; display: flex; gap: 12px; font-size: 13px; text-shadow: 0 1px 3px #1d1d1d }
+.langs a { color: #d0d0d0; text-decoration: none }
+.langs a:hover { text-decoration: underline }
+.langs [aria-current] { color: #fff; font-weight: 700 }
+.drawing .langs { display: none }
 
 /* 輔助線：白線下面墊一條深色，畫面亮的暗的地方都看得到 */
 #guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #ffffffa0; stroke-width: 1 }
@@ -32,6 +39,10 @@ a { color: #ffd873 }
 .form[data-step="4"] #guides :is(.solid, .hidden) { stroke: #fff }
 .form[data-step="4"] #guides .axis { stroke: #ffd873 }
 .form[data-step="4"] #guides path { filter: drop-shadow(0 0 1px #000c) }
+
+.form:not([data-step="4"]) .langs { text-shadow: none }
+.form:not([data-step="4"]) .langs a { color: #555 }
+.form:not([data-step="4"]) .langs [aria-current] { color: #222 }
 
 /* 五大調的名字和猜題 */
 [hidden] { display: none !important }
@@ -159,6 +170,20 @@ input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: #ffd873;
 .segment label:first-of-type { border-radius: 6px 0 0 6px }
 .segment label:last-of-type { border-radius: 0 6px 6px 0 }
 
+/* 英文和日文的字比較長。分組的名稱只留給螢幕閱讀器，物件才排得下 */
+:root:is(:lang(en), :lang(ja)) {
+  .segment label { flex: 1 1 auto; padding-inline: 2px; font-size: 13px; line-height: 23px }
+  .segment:not(.steps) { padding-left: 62px }
+  #objects fieldset { padding-left: 0 }
+  #objects legend { clip-path: inset(50%); pointer-events: none }
+  :is(#objects, #forms) label { font-size: 13px }
+  .form label.range { grid-template-columns: 5.5em 1fr 2.9em }
+  #quiz div { display: flex; flex-wrap: wrap }
+  #quiz div button { flex: 1 1 auto; padding-inline: 8px; font-size: 14px }
+  #timer form:first-child button { font-size: 14px }
+}
+:root:lang(ja) .form label.range { grid-template-columns: 7.1em 1fr 2.9em }
+
 @media (max-aspect-ratio: 1) {
   body { grid-template: 1fr auto / 100% }
   aside { display: grid; grid-template-columns: 118px 1fr; gap: 10px 16px; align-items: center; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)) }
@@ -190,8 +215,22 @@ input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: #ffd873;
   .form:not([data-step="4"]) header { color: #222 }
   .form:not([data-step="4"]) header :is(a, button), .form:not([data-step="4"]) #panel .tabs label:has(:checked) { color: #7a4a00; border-color: #7a4a00 }
   .form:not([data-step="4"]) .tabs label { color: #555 }
+  .langs { top: calc(38px + env(safe-area-inset-top)); padding: 5px 0 }
   #forms { grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 2px 14px; scrollbar-width: none }
   #forms label { flex: none; padding: 7px 13px }
   .segment { padding: 0 }
   .looks legend { display: none }
+}
+@media (max-aspect-ratio: 1) {
+  :root:is(:lang(en), :lang(ja)) {
+    .looks { display: flex; flex-wrap: wrap }
+    .looks > * { flex: 1 1 auto }
+    .looks > :is(.steps, #hint) { flex-basis: 100% }
+    .segment:not(.steps) { padding-left: 0 }
+    .segment label { padding-inline: 3px; font-size: 12px }
+    .steps label, :is(#objects, #forms) label { font-size: 14px }
+    #share { font-size: 15px }
+    #share small { font-size: 12px }
+    #guides text { font-size: 12px }
+  }
 }

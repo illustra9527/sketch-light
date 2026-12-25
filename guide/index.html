@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>素描光影怎麼看？三大面、五大調與打光方向圖解</title>
-  <meta name="description" content="用同一顆石膏球說明素描的三大面與五大調：亮面、灰面、明暗交界線、反光、投影各在哪裡，反光怎麼來，影子邊緣為什麼有的清楚有的模糊，以及五種打光方向的差別。">
+  <meta name="description" content="用同一顆石膏球說明素描的三大面與五大調：亮面、灰面、明暗交界線、反光、投影各在哪裡，反光怎麼來，影子邊緣為什麼有的清楚有的模糊，五種打光方向的差別，還有一點透視和兩點透視怎麼分。">
   <link rel="canonical" href="https://illustra9527.github.io/sketch-light/guide/">
   <link rel="icon" href="data:,">
   <meta property="og:type" content="article">
@@ -20,7 +20,7 @@
     "@context": "https://schema.org",
     "@type": "Article",
     "headline": "素描光影怎麼看？三大面、五大調與打光方向圖解",
-    "description": "用同一顆石膏球說明素描的三大面與五大調、反光的來源、影子邊緣的虛實，以及五種打光方向的差別。",
+    "description": "用同一顆石膏球說明素描的三大面與五大調、反光的來源、影子邊緣的虛實，五種打光方向的差別，還有一點透視和兩點透視怎麼分。",
     "image": ["https://illustra9527.github.io/sketch-light/guide/hero.webp", "https://illustra9527.github.io/sketch-light/og.jpg"],
     "datePublished": "2026-12-24",
     "inLanguage": "zh-Hant-TW",
@@ -30,6 +30,10 @@
   </script>
   <style>
     :root { color-scheme: light; font: 17px/1.9 system-ui, 'PingFang TC', 'Noto Sans TC', sans-serif; color: #232323; background: #f7f7f7; --lamp: #ffd873; --ink: #232323; --side: clamp(20px, 5vw, 72px); --edge: max(var(--side), calc((100vw - 1240px) / 2 + var(--side))) }
+    :root:lang(ja) { font-family: system-ui, 'Hiragino Sans', 'Noto Sans JP', sans-serif }
+    :root:lang(ja) :is(h1, h2) { word-break: auto-phrase; text-wrap: balance }
+    :root:lang(en) { line-height: 1.65 }
+    :root:lang(en) h2 span { display: inline }
     * { box-sizing: border-box }
     body { margin: 0 }
     h1, h2, h3, p, dl, dd, ol, figure, fieldset { margin: 0; padding: 0; border: 0 }
@@ -51,9 +55,16 @@
     .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; font-size: 36px; font-weight: 600; fill: var(--lamp); stroke: #1b1b1b; stroke-width: 9; paint-order: stroke; stroke-linejoin: round }
     .stage path { fill: none; stroke-width: 11 }
     .stage path + path { stroke: var(--lamp); stroke-width: 4 }
+.langs { display: inline-flex; gap: 14px; margin-left: 28px; font-size: 15px }
+    .langs a { text-decoration: none; opacity: .75 }
+    .langs a:hover { text-decoration: underline }
+    .langs [aria-current] { opacity: 1; font-weight: 700 }
     .title { position: absolute; z-index: 1; left: var(--edge); top: clamp(20px, 3vw, 40px) }
     h1 { margin-top: clamp(20px, 4vw, 56px); font-size: clamp(36px, 4.5vw, 68px); line-height: 1.25 }
     h1 span { display: block; margin-top: 8px; font-size: .46em; font-weight: 500 }
+
+    /* 英文和日文的標題比較長，要折行才不會蓋到球 */
+    @media (min-width: 761px) { :root:is(:lang(en), :lang(ja)) h1 { max-width: 9em; font-size: clamp(30px, 3.7vw, 56px) } }
 
     /* 五大調：每一格的底色就是圖上量到的灰階 */
     .tones { display: grid; grid-template-columns: repeat(5, 1fr); margin: 36px 0 28px }
@@ -101,6 +112,15 @@
     .dome::before { left: 50%; top: 50%; width: 9px; height: 9px; background: #8a8a8a }
     .dome::after { left: var(--x); top: var(--y); width: 12px; height: 12px; background: var(--lamp) }
 
+    /* 透視：底色和圖的白紙一樣，圖才會融在一起 */
+    .points { background: #ededed; padding-block: clamp(56px, 7vw, 96px) }
+    .points .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 0 clamp(24px, 4vw, 64px) }
+    .points :is(h2, .wrap > p) { grid-column: 1 / -1 }
+    .points .wrap > p { margin: 0 }
+    .points img { height: auto; mix-blend-mode: darken }
+    .points figcaption { max-width: 28em; margin-bottom: 36px; font-size: 16px; line-height: 1.75 }
+    .points b { display: block; font-size: 21px }
+
     .color { height: min(46.9vw, 78svh) }
     .practice { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 5vw, 80px); padding-top: clamp(36px, 5vw, 64px) }
     .practice ol { padding-left: 1.4em }
@@ -119,7 +139,7 @@
       .tones { grid-template-columns: 1fr }
       .tones div { display: grid; grid-template-columns: 1fr auto; min-height: 0; padding: 15px var(--side) }
       .tones dd + dd { grid-area: 1 / 2 / 3; margin: 0; align-self: center; font-size: 34px }
-      .planes, .edge, .lights, .practice { grid-template-columns: 1fr }
+      .planes, .edge, .lights, .practice, .points .wrap { grid-template-columns: 1fr }
       .planes, .edge { padding: 0 }
       .planes > div, .edge > div { padding: 0 var(--side) }
       .compare { height: 320px }
@@ -133,7 +153,7 @@
 <body>
   <header class="hero">
     <div class="title">
-      <a href="../">素描光影觀察台</a>
+      <a href="../">素描光影觀察台</a><!--語言-->
       <h1>素描光影怎麼看？<span>三大面、五大調與打光方向</span></h1>
     </div>
     <div class="view"><div class="stage">
@@ -225,6 +245,22 @@
           <label><input type="radio" name="light" value="back"><span class="dome" style="--x: 64%; --y: 20%"></span><span><b>逆光</b>朝向你的面幾乎都在暗部，適合練習暗面裡的變化。</span></label>
           <label><input type="radio" name="light" value="front"><span class="dome" style="--x: 50%; --y: 81%"></span><span><b>正面光</b>幾乎看不到暗面，影子躲在後方，立體感最弱。</span></label>
         </fieldset>
+      </div>
+    </section>
+
+    <section class="points">
+      <div class="wrap">
+        <h2>一點透視和兩點透視<span>差在哪裡？</span></h2>
+        <p>差在有幾組平行的邊往遠處集中。平行的邊越遠看起來越靠近，最後交在同一點，這一點叫做消失點。消失點在視平線上，也就是你眼睛的高度。圖裡藍色是視平線，紅色是往消失點集中的線。</p>
+        <figure>
+          <img src="one-point.webp" width="1200" height="600" loading="lazy" alt="兩排方塊正對著觀看者，往遠處的邊都集中到視平線上同一個消失點">
+          <figcaption><b>一點透視</b>方塊有一面正對著你，只有往遠處的那組邊會集中。站在走廊中間往前看就是這樣。</figcaption>
+        </figure>
+        <figure>
+          <img src="two-point.webp" width="1200" height="600" loading="lazy" alt="轉了角度的立方體，左右兩組邊各自集中到視平線上的一個消失點，直立的邊維持垂直">
+          <figcaption><b>兩點透視</b>方塊轉了角度，左右兩組邊各往一個消失點集中，直立的邊還是垂直。從街角看一棟房子就是這樣。</figcaption>
+        </figure>
+        <p>離得越近，邊集中得越明顯；離得遠，邊看起來幾乎平行。懷疑自己畫歪的時候，把邊延長，看同一組的邊有沒有交在視平線上的同一點。</p>
       </div>
     </section>
 

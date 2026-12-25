@@ -1,4 +1,6 @@
 // 疊在畫面上的輔助線。格子：照著在紙上打一樣的格子；比例：整組物件的外框、1/2 和 1/4 線、寬高比
+import { t as word } from './words'
+
 const svg = document.getElementById('guides')!
 const CELLS = 8                       // 短邊分成幾格
 let last = ''
@@ -26,7 +28,7 @@ export function drawGuides(kind: string, width: number, height: number, box?: Bo
       const line = down(l + w * k / 4, t, b) + across(t + h * k / 4, l, r)
       if (k % 2) thin += line; else bold += line
     }
-    const ratio = w > h ? `寬 ${(w / h).toFixed(1)}：高 1` : `寬 1：高 ${(h / w).toFixed(1)}`
+    const ratio = w > h ? word('寬 {0}：高 1', (w / h).toFixed(1)) : word('寬 1：高 {0}', (h / w).toFixed(1))
     text = `<text x="${l.toFixed(1)}" y="${Math.min(b + 21, height - 8).toFixed(1)}">${ratio}</text>`
   }
   overlay(thin + bold ? `<path class="under" d="${thin}${bold}"/><path d="${thin}"/><path class="bold" d="${bold}"/>${text}` : '')

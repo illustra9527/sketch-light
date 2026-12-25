@@ -2,8 +2,11 @@
 
 給畫素描的人觀察光影用的網頁：拖動光源，看石膏、水果和靜物的明暗、反光與影子怎麼變。也可以移動視線，練習幾何體的結構和透視。
 
-- 線上使用：https://illustra9527.github.io/sketch-light/
-- 光影教學：https://illustra9527.github.io/sketch-light/guide/
+| | 線上使用 | 光影教學 |
+|---|---|---|
+| 中文 | https://illustra9527.github.io/sketch-light/ | https://illustra9527.github.io/sketch-light/guide/ |
+| English | https://illustra9527.github.io/sketch-light/en/ | https://illustra9527.github.io/sketch-light/en/guide/ |
+| 日本語 | https://illustra9527.github.io/sketch-light/ja/ | https://illustra9527.github.io/sketch-light/ja/guide/ |
 
 ## 指令
 
@@ -31,6 +34,8 @@ TypeScript + Vite + WebGPU，沒有使用 three.js 或其他繪圖函式庫。
 | `src/trace.wgsl` | 光影計算與顯示 |
 | `src/tracer.ts` | WebGPU 設定、決定每一格要重算什麼、依顯示卡速度調整計算量 |
 | `src/main.ts` | 光源、面板與換場景動畫 |
+| `index.html`、`guide/index.html` | 觀察台和教學頁的中文原稿 |
+| `lang/`、`src/words.ts`、`vite.config.ts` | 英文和日文的對照表、程式裡的文字怎麼換、建置時產生各語言的頁面 |
 
 ### 為什麼分成快速和精確兩段
 
@@ -57,6 +62,15 @@ TypeScript + Vite + WebGPU，沒有使用 three.js 或其他繪圖函式庫。
 - **靠近時物件不會變大**：離得越近、視角就越寬，所以拉「遠近」只看得到透視變強或變弱。
 - **線是另外算的**，用 SVG 疊在畫面上。形狀的尺寸寫在 `form.ts` 和 `shapes.wgsl` 兩個地方，要改就一起改；`pnpm shot` 會檢查線和畫面有沒有對齊。
 - **分亮暗和三個明度**：用上面五大調的分區來上色，不是把畫面依亮度切開，所以同一個平面一定是同一個灰。
+
+### 三種語言
+
+原始碼只寫中文，`lang/` 裡是「中文 → 英文／日文」的對照表：`en.json` 是觀察台，`en.guide.json` 是教學頁，日文同樣兩個檔。
+
+- 頁面上的文字直接寫在 HTML，建置時各產生一份英文和日文，搜尋引擎不用執行程式就讀得到。
+- 程式裡會顯示的文字用 `t('中文')` 包起來。
+- 改了中文，對照表左邊那一欄也要跟著改。HTML 的文字少了翻譯，`pnpm build` 會停下來並列出是哪幾句；程式裡的由 `pnpm shot` 檢查英文版有沒有漏。
+- 翻譯裡不要用 `"`、`<`、`>`，引號用 “ ”。
 
 ### 掃描的模型
 
@@ -105,6 +119,7 @@ WebGPU 只在 HTTPS 或 localhost 可用，所以手機不能直接連開發機�
 - [x] 格線和比例輔助線：正方形格子；整組物件的外框、1/2 和 1/4 線、寬高比
 - [x] 透明的酒杯、水杯；有布、鍋子、盤子和水果刀的襯布組
 - [x] 結構與透視：八種幾何體、四個步驟、視平線和消失點，可調視線高低和遠近
+- [x] 中文、英文、日文
 - [x] 用網址分享打光：燈的位置和面板設定都寫在網址裡
 
 ## 素材來源
