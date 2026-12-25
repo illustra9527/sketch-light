@@ -28,6 +28,7 @@ function translate(html: string, code: string, page: string) {
 function localize(html: string, { dir, code, locale }: typeof LANGS[number], page: string) {
   const up = '../'.repeat((dir + page).split('/').length - 1)
   if (dir) html = translate(html, code, page).replaceAll('zh-Hant-TW', code).replace('zh_TW', locale).replace(new RegExp(`${SITE}(guide/)?"`, 'g'), `${SITE}${dir}$1"`)
+    .replaceAll('/figure-light/', `/figure-light/${dir}`)      // 人體觀察台也有同樣三種語言
     .replaceAll('"./assets/', '"../assets/').replace(/(src=")([\w-]+\.webp")/g, `$1${up}${page}$2`)
   const same = LANGS.map((l) => `<link rel="alternate" hreflang="${l.dir ? l.code : 'zh-Hant'}" href="${SITE}${l.dir}${page}">`)
   return html.replace('</title>', `</title>\n  ${[...same, `<link rel="alternate" hreflang="x-default" href="${SITE}en/${page}">`].join('\n  ')}`)

@@ -129,6 +129,11 @@
     .go { display: inline-block; margin-top: 12px; padding: 10px 26px; background: var(--lamp); font-size: 19px; font-weight: 700; text-decoration: none }
     .go:hover { background: #ffca45 }
     .go:active { translate: 0 1px }
+    /* 最後：連到另一個觀察台，字放在圖左邊的空位 */
+    .next { position: relative; background: #232323; color: #f7f7f7 }
+    .next img { height: clamp(400px, 42vw, 92svh); object-position: 50% 8% }
+    .next div { position: absolute; left: var(--edge); top: clamp(28px, 4.5vw, 72px); width: min(34vw, 420px) }
+    .next a { display: block; width: fit-content; margin-top: 12px }
     footer { margin-top: clamp(56px, 7vw, 96px); padding-bottom: 56px; font-size: 14px; color: #5a5a5a }
     footer p { max-width: none }
 
@@ -146,6 +151,8 @@
       .lights .stack { margin: 0 calc(var(--side) * -1) }
       .lights label { margin: 0 -14px }
       .color { height: 260px }
+      .next img { height: 340px; object-position: 66% 0 }
+      .next div { position: static; width: auto; padding: 28px var(--side) 36px }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
   </style>
@@ -285,6 +292,16 @@
           <li>準備好就按「計時作畫」，打光會固定住，照著畫到時間到。</li>
           <li>想和別人畫同一個角度，按「分享打光」把網址傳過去，對方打開就是一樣的光。</li>
         </ol>
+      </div>
+    </section>
+
+    <section class="next">
+      <img src="figure.webp" width="1800" height="1071" loading="lazy" alt="石膏色人偶朝鏡頭伸出右手，手掌離鏡頭很近，看起來比頭還大">
+      <div>
+        <h2>想練人體和手？</h2>
+        <p>人體構造觀察台有 16 個姿勢的人偶和 12 個手勢。鏡頭可以繞一圈，也可以貼近看手腳怎麼變大，燈光一樣自由移動。</p>
+        <a href="https://illustra9527.github.io/figure-light/">打開人體構造觀察台</a>
+        <a href="https://illustra9527.github.io/figure-light/guide/">看人體速寫的圖解</a>
       </div>
     </section>
   </main>
